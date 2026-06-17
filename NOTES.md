@@ -118,7 +118,29 @@ con l'app ufficiale. 2802 pacchetti HID interrupt (64 byte) su endpoint 0x02 (OU
   Inoltre il device sembra NON tollerare bene pacchetti malformati/rifiutati in sequenza (richiesto
   power-cycle per recovery pulito durante i test) — da verificare se è necessario in uso normale.
 
-### Prossimo passo possibile
-Scrivere uno script Python completo e generico (handshake + InListPassiveTarget + auth/read per
-blocco, parametrizzabile per UID/chiavi/blocchi arbitrari) per leggere qualsiasi carta Mifare
-Classic-compatibile dal lettore su Kali, senza dipendere da una cattura specifica.
+### Script generico funzionante: `nfc_read.py`
+Lettore Mifare Classic generico per il wCopy Smart Reader, **nessuna dipendenza da una cattura
+specifica** — ogni comando (handshake, InListPassiveTarget, auth, read) è costruito da zero con
+la formula di checksum decifrata. Funzionalità:
+- `sync()`: trova il seq atteso dal device probando attorno al valore noto di boot (`0x0c12`),
+  utile sia su device appena collegato sia se la sessione precedente non è stata chiusa in modo
+  pulito (raggio di ricerca ±200).
+- `init_handshake()`: replica le 4 query/config iniziali osservate nella cattura (`0x68`
+  get-firmware-string, `0x69` get-serial-string, `0x62`/`0x40` comandi di init/config), con
+  contenuti hardcoded (niente file esterni necessari).
+- `read_card(key, sectors, key_type)`: InListPassiveTarget → per ogni settore, autentica
+  (Key A/B, default `FFFFFFFFFFFF`) e legge i 4 blocchi.
+- CLI: `python3 nfc_read.py [--key HEX12] [--key-type A|B] [--sectors 0-15]`
+
+**Testato con successo** (2026-06-17) sulla carta EBIP catturata: UID `45:3E:39:51`, autenticati e
+letti 64/64 blocchi su 16 settori con la chiave default. Dati identici a quanto osservato nella
+cattura Windows originale (blocchi dati a zero, trailer di settore con access bits standard
+`FF 07 80 69` — la carta del test sembra "vuota"/campione, non un problema dello script).
+
+### Limiti noti / da approfondire
+- Non testato se `init_handshake()` è strettamente necessario prima di `list_passive_target()` su
+  un device davvero vergine (mai provato a saltarlo).
+- Una sola chiave/tipo per tutti i settori passati a `read_card()` — se una carta usa chiavi
+  diverse per settore servirebbe estendere la CLI per accettare una mappa settore→chiave.
+- Nessun retry/resync automatico a metà lettura se un singolo comando va in timeout (interrompe
+  semplicemente quel settore).
