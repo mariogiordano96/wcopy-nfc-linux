@@ -144,12 +144,33 @@ def parse_sectors(spec):
     return sorted(sectors)
 
 
+def save_dump(path, uid, key_hex, key_type_letter, blocks):
+    import json
+    data = {
+        "uid": uid.hex().upper(),
+        "key": key_hex.upper(),
+        "key_type": key_type_letter,
+        "blocks": {str(b): blocks[b].hex() for b in sorted(blocks)},
+    }
+    with open(path, "w") as f:
+        json.dump(data, f, indent=2)
+
+
+def load_dump(path):
+    import json
+    with open(path) as f:
+        data = json.load(f)
+    blocks = {int(b): bytes.fromhex(h) for b, h in data["blocks"].items()}
+    return data["uid"], data["key"], data["key_type"], blocks
+
+
 def main():
     ap = argparse.ArgumentParser(description="Generic Mifare Classic reader via wCopy NFC reader")
     ap.add_argument("--dev", default=DEV)
     ap.add_argument("--key", default="FFFFFFFFFFFF", help="6-byte hex key (default FFFFFFFFFFFF)")
     ap.add_argument("--key-type", choices=["A", "B"], default="A")
     ap.add_argument("--sectors", default="0-15", help="e.g. 0-15 or 0,1,2")
+    ap.add_argument("--save", metavar="FILE.json", help="save the dump to a JSON file")
     args = ap.parse_args()
 
     key = bytes.fromhex(args.key)
@@ -176,6 +197,10 @@ def main():
             print(f"sector {sector:2d} block {b:3d}: {blocks[b].hex()}")
         total_blocks = sum(4 for _ in sectors)
         print(f"\nRead {len(blocks)}/{total_blocks} blocks ({len(blocks)//4 if blocks else 0} sectors authenticated with key {args.key}).")
+
+        if args.save:
+            save_dump(args.save, uid, args.key, args.key_type, blocks)
+            print(f"\nDump saved to {args.save}")
     finally:
         r.close()
 
