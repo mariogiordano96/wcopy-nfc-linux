@@ -165,3 +165,38 @@ del chip della carta magic (UFUID), diverso per produttore. Non presente nella c
 (la carta perde la capacità di riscrivere l'UID). Serve una nuova cattura USBPcap dedicata di
 quel pulsante specifico, su una carta sacrificabile, per decodificarlo — **non tentato**, in
 pausa su richiesta dell'utente (2026-06-17).
+
+### DarkSide/nested attack: bridge verso libnfc/mfoc (funzionante)
+Invece di reimplementare l'attacco crittografico Crypto1 da zero, `pn532_bridge.py` traduce il
+protocollo **PN532-su-UART standard** (quello che si aspetta il driver `pn532_uart` di libnfc)
+nel nostro framing USB-HID, così possiamo usare direttamente `mfoc`/`mfcuk`/`nfc-list` (pacchetti
+Kali: `libnfc-bin`, `libnfc-dev`, `mfoc`).
+
+**Come funziona:**
+- Una coppia di PTY virtuali creata con `socat` (`run_with_libnfc.sh` lo automatizza): un capo va
+  a `libnfc` (`LIBNFC_DEFAULT_DEVICE=pn532_uart:<path>`), l'altro lo legge `pn532_bridge.py`.
+- Il bridge fa il parsing dei frame PN532-su-UART standard (`00 00 ff LEN LCS TFI..PD DCS 00`),
+  inoltra il TFI+PD al device reale via il nostro `Reader._pn532()`, e ricostruisce un frame
+  PN532 genuino per la risposta — compresa la sintesi dell'ACK frame (`00 00 ff 00 ff 00`) che il
+  protocollo UART richiede e che il nostro device non manda mai.
+- **Importante**: il firmware del device aggiunge sempre un suffisso `90 00` non-standard a ogni
+  risposta PN532 (notato fin dall'inizio) — il bridge lo rimuove prima di passarla a libnfc.
+- **Comandi non supportati dal firmware del device, simulati in locale dal bridge** (non
+  servono per le operazioni reali sulla carta, solo per l'handshake/cleanup di libnfc):
+  `SAMConfiguration` (0x14) → risposta fissa `d5 15`; `InRelease` (0x52) → `d5 53 00`; `PowerDown`
+  (0x16) → `d5 17 00`; `Diagnose`/communication-test (0x00, NumTst=0) → echo dinamico di
+  NumTst+dati (formato esatto trovato leggendo `pn53x_check_communication()` nel sorgente di
+  libnfc, https://github.com/nfc-tools/libnfc, file `libnfc/chips/pn53x.c`).
+- Uso: `./run_with_libnfc.sh nfc-list` oppure `./run_with_libnfc.sh mfoc -O dump.mfd`.
+
+**Testato con successo** (2026-06-17): `nfc-list` rileva correttamente la carta (UID, ATQA, SAK).
+`mfoc` ha craccato/dumpato una carta intera (16/16 settori, formato `.mfd` standard a 1024 byte,
+compatibile con tutto l'ecosistema Mifare — Proxmark, MCT, ecc.) attraverso il bridge.
+
+**Limite onesto**: tutte le carte di test disponibili usano la chiave default `FFFFFFFFFFFF` su
+ogni settore, quindi `mfoc` le risolve nella fase di dictionary attack — **il vero algoritmo
+darkside/nested (per chiavi sconosciute) non è mai stato effettivamente esercitato**, solo
+l'infrastruttura di trasporto è validata. Per testarlo davvero serve una carta con almeno un
+settore a chiave non-default. `nfc-list` mostra anche errori ("Unexpected PN53x reply") durante
+la fase di probe ISO14443B che fa per conto suo — irrilevante per `mfoc` (lavora solo su
+ISO14443A) ma da tenere a mente se si usano altri tool libnfc più generici.
