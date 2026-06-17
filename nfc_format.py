@@ -16,11 +16,26 @@ DEFAULT_GPB = 0x69
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Format card to factory defaults (data=0, trailers=default)")
-    ap.add_argument("--key", default="FFFFFFFFFFFF", help="current key to authenticate with (hex)")
-    ap.add_argument("--key-type", choices=["A", "B"], default="A")
-    ap.add_argument("--sectors", default="0-15", help="e.g. 0-15 or 0,1,2")
-    ap.add_argument("--gpb", default=f"{DEFAULT_GPB:02x}", help="GPB byte for the new trailer (hex, default 69)")
+    ap = argparse.ArgumentParser(
+        description="Format the card on the reader back to Mifare Classic factory defaults: "
+                     "zero every data block and reset every sector trailer to "
+                     "KeyA=KeyB=FFFFFFFFFFFF with standard access bits. Block 0 is never touched.",
+        epilog="Examples:\n"
+               "  %(prog)s                          format all 16 sectors (current key FFFFFFFFFFFF)\n"
+               "  %(prog)s --key A0A1A2A3A4A5        format using a non-default current key\n"
+               "  %(prog)s --sectors 1-3             format only sectors 1 to 3\n",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("--key", default="FFFFFFFFFFFF",
+                     help="current key to authenticate with before formatting (12 hex chars, "
+                          "default FFFFFFFFFFFF)")
+    ap.add_argument("--key-type", choices=["A", "B"], default="A",
+                     help="which key slot --key refers to, A or B (default A)")
+    ap.add_argument("--sectors", default="0-15",
+                     help="sectors to format, e.g. '0-15' (all, default), '0-3', or '0,2,5'")
+    ap.add_argument("--gpb", default=f"{DEFAULT_GPB:02x}",
+                     help="GPB byte to write into the new trailer (hex, default 69)")
+    ap.add_argument("--dev", default="/dev/hidraw1", help="HID device path (default /dev/hidraw1)")
     args = ap.parse_args()
 
     key = bytes.fromhex(args.key)
@@ -42,7 +57,7 @@ def main():
     new_key = bytes.fromhex("FFFFFFFFFFFF")
     new_trailer = new_key + DEFAULT_ACCESS + gpb + new_key
 
-    r = Reader()
+    r = Reader(args.dev)
     try:
         print("Syncing with device...")
         if not r.sync():

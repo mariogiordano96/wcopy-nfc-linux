@@ -14,12 +14,26 @@ from nfc_read import Reader, load_dump
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Write a saved dump onto the card on the reader")
+    ap = argparse.ArgumentParser(
+        description="Write a previously saved JSON dump (nfc_read.py --save) back onto the "
+                     "card currently on the reader.",
+        epilog="Examples:\n"
+               "  %(prog)s carta.json                          restore data blocks only (safe default)\n"
+               "  %(prog)s carta.json --include-trailers        also restore sector trailers (keys/access bits)\n"
+               "  %(prog)s carta.json --key FFFFFFFFFFFF        use a different key than the one in the dump\n"
+               "\n"
+               "By default block 0 and sector trailers (block %% 4 == 3) are skipped, since\n"
+               "writing the wrong trailer can permanently lock a sector.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     ap.add_argument("dump", help="JSON dump file produced by nfc_read.py --save")
-    ap.add_argument("--key", help="override the key stored in the dump (hex)")
+    ap.add_argument("--key", help="override the key stored in the dump (12 hex chars)")
     ap.add_argument("--key-type", choices=["A", "B"], help="override the key type stored in the dump")
-    ap.add_argument("--include-block0", action="store_true", help="also write block 0 (magic/CUID cards only)")
-    ap.add_argument("--include-trailers", action="store_true", help="also write sector trailers (risky)")
+    ap.add_argument("--include-block0", action="store_true",
+                     help="also write block 0 / UID (magic/CUID cards only)")
+    ap.add_argument("--include-trailers", action="store_true",
+                     help="also write sector trailers (changes keys/access bits, can lock a sector if wrong)")
+    ap.add_argument("--dev", default="/dev/hidraw1", help="HID device path (default /dev/hidraw1)")
     args = ap.parse_args()
 
     dump_uid, dump_key_hex, dump_key_type, blocks = load_dump(args.dump)
@@ -43,7 +57,7 @@ def main():
     if skipped:
         print(f"Skipping {len(skipped)} block(s) by default (block 0 / trailers): {skipped}")
 
-    r = Reader()
+    r = Reader(args.dev)
     try:
         print("Syncing with device...")
         if not r.sync():

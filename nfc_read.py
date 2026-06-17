@@ -165,12 +165,30 @@ def load_dump(path):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Generic Mifare Classic reader via wCopy NFC reader")
-    ap.add_argument("--dev", default=DEV)
-    ap.add_argument("--key", default="FFFFFFFFFFFF", help="6-byte hex key (default FFFFFFFFFFFF)")
-    ap.add_argument("--key-type", choices=["A", "B"], default="A")
-    ap.add_argument("--sectors", default="0-15", help="e.g. 0-15 or 0,1,2")
-    ap.add_argument("--save", metavar="FILE.json", help="save the dump to a JSON file")
+    ap = argparse.ArgumentParser(
+        description="Read a Mifare Classic card on the wCopy NFC reader: detect the UID, "
+                     "authenticate each sector with a key, and print every block.",
+        epilog="Examples:\n"
+               "  %(prog)s                              read all 16 sectors with the default key\n"
+               "  %(prog)s --sectors 0-3                 read only the first 4 sectors\n"
+               "  %(prog)s --key A0A1A2A3A4A5 --key-type B   use a non-default Key B\n"
+               "  %(prog)s --save carta.json             also save UID/key/blocks to a JSON dump\n"
+               "\n"
+               "See also: nfc_keycheck.py (try several known default keys per sector),\n"
+               "nfc_write_dump.py (write a saved dump back onto a card).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("--dev", default=DEV, help=f"HID device path (default {DEV})")
+    ap.add_argument("--key", default="FFFFFFFFFFFF",
+                     help="12 hex chars (6 bytes) authentication key, same for every sector "
+                          "requested (default FFFFFFFFFFFF, the Mifare factory default)")
+    ap.add_argument("--key-type", choices=["A", "B"], default="A",
+                     help="which key slot to authenticate with, A or B (default A)")
+    ap.add_argument("--sectors", default="0-15",
+                     help="sectors to read, e.g. '0-15' (all, default), '0-3', or '0,2,5'")
+    ap.add_argument("--save", metavar="FILE.json",
+                     help="also write the UID, key and every block read into this JSON file, "
+                          "for later use with nfc_write_dump.py")
     args = ap.parse_args()
 
     key = bytes.fromhex(args.key)

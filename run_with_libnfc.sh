@@ -1,9 +1,28 @@
 #!/bin/bash
 # Set up the PN532-over-UART bridge for the wCopy reader and run a libnfc-based
 # tool (nfc-list, mfoc, mfcuk, ...) against it.
-#
-# Usage: ./run_with_libnfc.sh mfoc -O dump.mfd
-#        ./run_with_libnfc.sh nfc-list
+
+usage() {
+    cat <<'EOF'
+Usage: run_with_libnfc.sh <comando-libnfc> [argomenti...]
+
+Crea una coppia di PTY virtuali, avvia pn532_bridge.py per tradurre il
+protocollo PN532-su-UART di libnfc nel nostro framing USB-HID, e lancia
+il comando passato con LIBNFC_DEFAULT_DEVICE impostata di conseguenza.
+Richiede libnfc-bin/libnfc-dev/mfoc installati (apt) e il device collegato.
+
+Esempi:
+  ./run_with_libnfc.sh nfc-list
+  ./run_with_libnfc.sh mfoc -O dump.mfd
+  ./run_with_libnfc.sh mfcuk -C -R 0:A -v 2
+EOF
+}
+
+if [[ $# -eq 0 || "$1" == "-h" || "$1" == "--help" ]]; then
+    usage
+    exit 0
+fi
+
 set -e
 cd "$(dirname "$0")"
 

@@ -7,6 +7,7 @@ libnfc/mfoc is pointed at the other end via NFC_DEVICE=pn532_uart:<path>.
 """
 import os
 import sys
+import argparse
 
 from nfc_read import Reader
 
@@ -54,9 +55,27 @@ def parse_pn532_frame(buf):
 
 
 def main():
-    pty_path = sys.argv[1] if len(sys.argv) > 1 else "/tmp/wcopy_pty"
+    ap = argparse.ArgumentParser(
+        description="Bridge a standard PN532-over-UART connection (what libnfc's pn532_uart "
+                     "driver expects) to the wCopy reader's USB-HID-wrapped PN532 passthrough, "
+                     "so libnfc tools (nfc-list, mfoc, mfcuk...) can talk to it.",
+        epilog="Normally launched for you by run_with_libnfc.sh, which also sets up the\n"
+               "socat PTY pair and the LIBNFC_DEFAULT_DEVICE environment variable.\n"
+               "\n"
+               "Manual usage:\n"
+               "  socat -d -d pty,raw,echo=0,link=/tmp/a pty,raw,echo=0,link=/tmp/b &\n"
+               "  %(prog)s /tmp/b &\n"
+               "  LIBNFC_DEFAULT_DEVICE=pn532_uart:/tmp/a nfc-list\n",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("pty", nargs="?", default="/tmp/wcopy_pty",
+                     help="path of the PTY end this script should read/write "
+                          "(default /tmp/wcopy_pty)")
+    ap.add_argument("--dev", default="/dev/hidraw1", help="HID device path (default /dev/hidraw1)")
+    args = ap.parse_args()
+    pty_path = args.pty
 
-    r = Reader()
+    r = Reader(args.dev)
     print("Syncing with wCopy reader...", file=sys.stderr)
     if not r.sync():
         sys.exit("FAILED to sync with device")

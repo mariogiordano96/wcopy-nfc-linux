@@ -5,6 +5,7 @@ authenticates each sector. Same technique used by mfoc/Proxmark3 for testing
 known-weak/default keys on your own cards.
 """
 import sys
+import argparse
 from nfc_read import Reader
 
 # Standard publicly-known Mifare Classic default/common keys (mfoc-style dictionary)
@@ -26,7 +27,17 @@ KNOWN_KEYS = [
 
 
 def main():
-    r = Reader()
+    ap = argparse.ArgumentParser(
+        description="Try a dictionary of well-known public Mifare Classic default keys "
+                     "against every sector of the card on the wCopy reader (mfoc-style "
+                     "default-key check), then read whatever sectors a key worked on.",
+        epilog="Example:\n  %(prog)s\n",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("--dev", default="/dev/hidraw1", help="HID device path (default /dev/hidraw1)")
+    args = ap.parse_args()
+
+    r = Reader(args.dev)
     try:
         print("Syncing with device...")
         if not r.sync():

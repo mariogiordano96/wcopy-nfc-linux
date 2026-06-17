@@ -16,9 +16,20 @@ DEFAULT_KEY = b"\xff\xff\xff\xff\xff\xff"
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Write UID into block 0 (magic card only)")
-    ap.add_argument("--uid", default="C52D6DD3", help="new 4-byte UID, hex (default: C52D6DD3)")
-    ap.add_argument("--key", default="FFFFFFFFFFFF", help="sector 0 key, hex (default FFFFFFFFFFFF)")
+    ap = argparse.ArgumentParser(
+        description="Change the UID stored in block 0 of the card on the wCopy reader. "
+                     "Only works on 'magic'/UID-changeable (Gen2/CUID-style) clone cards.",
+        epilog="Example:\n"
+               "  %(prog)s --uid AABBCCDD       write UID AA:BB:CC:DD onto the card on the reader\n"
+               "\n"
+               "Reads the current block 0 first and only replaces the UID + recomputed BCC,\n"
+               "leaving SAK/ATQA/manufacturer bytes untouched. Verifies by re-reading after the write.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("--uid", required=True, help="new UID, 8 hex chars (4 bytes), e.g. AABBCCDD")
+    ap.add_argument("--key", default="FFFFFFFFFFFF",
+                     help="current sector 0 key, 12 hex chars (default FFFFFFFFFFFF)")
+    ap.add_argument("--dev", default="/dev/hidraw1", help="HID device path (default /dev/hidraw1)")
     args = ap.parse_args()
 
     new_uid = bytes.fromhex(args.uid)
@@ -26,7 +37,7 @@ def main():
         sys.exit("--uid must be exactly 4 bytes (8 hex chars)")
     key = bytes.fromhex(args.key)
 
-    r = Reader()
+    r = Reader(args.dev)
     try:
         print("Syncing with device...")
         if not r.sync():
