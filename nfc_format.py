@@ -8,7 +8,7 @@ Block 0 (UID/manufacturer block) is never touched.
 import sys
 import argparse
 
-from nfc_read import Reader
+from nfc_read import Reader, parse_sectors, sync_and_handshake
 
 ZERO_BLOCK = bytes(16)
 DEFAULT_ACCESS = bytes.fromhex("ff0780")
@@ -38,66 +38,60 @@ def main():
     ap.add_argument("--dev", default="/dev/hidraw1", help="HID device path (default /dev/hidraw1)")
     args = ap.parse_args()
 
-    key = bytes.fromhex(args.key)
-    key_type = 0x60 if args.key_type == "A" else 0x61
     gpb = bytes.fromhex(args.gpb)
     if len(gpb) != 1:
         sys.exit("--gpb must be exactly 1 byte")
-
-    sectors = []
-    for part in args.sectors.split(","):
-        part = part.strip()
-        if "-" in part:
-            lo, hi = part.split("-")
-            sectors.extend(range(int(lo), int(hi) + 1))
-        elif part:
-            sectors.append(int(part))
-    sectors = sorted(set(sectors))
-
-    new_key = bytes.fromhex("FFFFFFFFFFFF")
-    new_trailer = new_key + DEFAULT_ACCESS + gpb + new_key
+    sectors = parse_sectors(args.sectors)
 
     r = Reader(args.dev)
     try:
-        print("Syncing with device...")
-        if not r.sync():
+        if not sync_and_handshake(r):
             sys.exit("FAILED: could not sync with device (is it freshly plugged in?)")
-        r.init_handshake()
-
-        print("Looking for the target card...")
-        uid = r.list_passive_target()
-        if uid is None:
-            sys.exit("No card detected.")
-        print(f"Current UID on reader: {uid.hex().upper()}")
-        print(f"New trailer template: {new_trailer.hex()}\n")
-
-        formatted = 0
-        for sector in sectors:
-            first_block = sector * 4
-            if not r.mifare_auth(first_block, uid, key, key_type):
-                print(f"sector {sector:2d}: auth FAILED, skipping")
-                continue
-
-            ok = True
-            for b in range(first_block, first_block + 3):
-                if b == 0:
-                    continue  # never touch the manufacturer block
-                if not r.mifare_write(b, ZERO_BLOCK):
-                    print(f"sector {sector:2d}: write of data block {b} FAILED")
-                    ok = False
-
-            trailer_block = first_block + 3
-            if not r.mifare_write(trailer_block, new_trailer):
-                print(f"sector {sector:2d}: write of trailer block {trailer_block} FAILED")
-                ok = False
-
-            print(f"sector {sector:2d}: {'formatted' if ok else 'partially formatted (see errors above)'}")
-            if ok:
-                formatted += 1
-
-        print(f"\n{formatted}/{len(sectors)} sectors fully formatted.")
+        do_format(r, args.key, args.key_type, sectors, gpb)
     finally:
         r.close()
+
+
+def do_format(r, key_hex, key_type_letter, sectors, gpb=bytes([DEFAULT_GPB])):
+    key = bytes.fromhex(key_hex)
+    key_type = 0x60 if key_type_letter == "A" else 0x61
+    new_key = bytes.fromhex("FFFFFFFFFFFF")
+    new_trailer = new_key + DEFAULT_ACCESS + gpb + new_key
+
+    print("Looking for the target card...")
+    uid = r.list_passive_target()
+    if uid is None:
+        print("No card detected.")
+        return 0
+    print(f"Current UID on reader: {uid.hex().upper()}")
+    print(f"New trailer template: {new_trailer.hex()}\n")
+
+    formatted = 0
+    for sector in sectors:
+        first_block = sector * 4
+        if not r.mifare_auth(first_block, uid, key, key_type):
+            print(f"sector {sector:2d}: auth FAILED, skipping")
+            continue
+
+        ok = True
+        for b in range(first_block, first_block + 3):
+            if b == 0:
+                continue  # never touch the manufacturer block
+            if not r.mifare_write(b, ZERO_BLOCK):
+                print(f"sector {sector:2d}: write of data block {b} FAILED")
+                ok = False
+
+        trailer_block = first_block + 3
+        if not r.mifare_write(trailer_block, new_trailer):
+            print(f"sector {sector:2d}: write of trailer block {trailer_block} FAILED")
+            ok = False
+
+        print(f"sector {sector:2d}: {'formatted' if ok else 'partially formatted (see errors above)'}")
+        if ok:
+            formatted += 1
+
+    print(f"\n{formatted}/{len(sectors)} sectors fully formatted.")
+    return formatted
 
 
 if __name__ == "__main__":

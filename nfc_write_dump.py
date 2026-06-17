@@ -10,7 +10,7 @@ the wrong trailer can permanently lock a sector. Use --include-block0 /
 import sys
 import argparse
 
-from nfc_read import Reader, load_dump
+from nfc_read import Reader, load_dump, sync_and_handshake
 
 
 def main():
@@ -39,55 +39,60 @@ def main():
     dump_uid, dump_key_hex, dump_key_type, blocks = load_dump(args.dump)
     key_hex = args.key or dump_key_hex
     key_type_letter = args.key_type or dump_key_type
+
+    r = Reader(args.dev)
+    try:
+        if not sync_and_handshake(r):
+            sys.exit("FAILED: could not sync with device (is it freshly plugged in?)")
+        do_write_dump(r, blocks, key_hex, key_type_letter, args.include_block0, args.include_trailers)
+    finally:
+        r.close()
+
+
+def do_write_dump(r, blocks, key_hex, key_type_letter, include_block0=False, include_trailers=False):
     key = bytes.fromhex(key_hex)
     key_type = 0x60 if key_type_letter == "A" else 0x61
 
-    print(f"Dump: uid={dump_uid} key={key_hex} type={key_type_letter} blocks={len(blocks)}")
+    print(f"Dump: key={key_hex} type={key_type_letter} blocks={len(blocks)}")
 
     to_write = {}
     skipped = []
     for b, data in blocks.items():
-        if b == 0 and not args.include_block0:
+        if b == 0 and not include_block0:
             skipped.append(b)
             continue
-        if b % 4 == 3 and not args.include_trailers:
+        if b % 4 == 3 and not include_trailers:
             skipped.append(b)
             continue
         to_write[b] = data
     if skipped:
         print(f"Skipping {len(skipped)} block(s) by default (block 0 / trailers): {skipped}")
 
-    r = Reader(args.dev)
-    try:
-        print("Syncing with device...")
-        if not r.sync():
-            sys.exit("FAILED: could not sync with device (is it freshly plugged in?)")
-        r.init_handshake()
+    print("Looking for the target card...")
+    uid = r.list_passive_target()
+    if uid is None:
+        print("No card detected.")
+        return 0
 
-        print("Looking for the target card...")
-        uid = r.list_passive_target()
-        if uid is None:
-            sys.exit("No card detected.")
-        print(f"Current UID on reader: {uid.hex().upper()}")
+    print(f"Current UID on reader: {uid.hex().upper()}")
 
-        written = 0
-        for sector in sorted({b // 4 for b in to_write}):
-            first_block = sector * 4
-            if not r.mifare_auth(first_block, uid, key, key_type):
-                print(f"sector {sector:2d}: auth FAILED, skipping its blocks")
+    written = 0
+    for sector in sorted({b // 4 for b in to_write}):
+        first_block = sector * 4
+        if not r.mifare_auth(first_block, uid, key, key_type):
+            print(f"sector {sector:2d}: auth FAILED, skipping its blocks")
+            continue
+        for b in range(first_block, first_block + 4):
+            if b not in to_write:
                 continue
-            for b in range(first_block, first_block + 4):
-                if b not in to_write:
-                    continue
-                data = bytes.fromhex(to_write[b]) if isinstance(to_write[b], str) else to_write[b]
-                ok = r.mifare_write(b, data)
-                print(f"  block {b:3d}: {'OK' if ok else 'WRITE FAILED'}")
-                if ok:
-                    written += 1
+            data = bytes.fromhex(to_write[b]) if isinstance(to_write[b], str) else to_write[b]
+            ok = r.mifare_write(b, data)
+            print(f"  block {b:3d}: {'OK' if ok else 'WRITE FAILED'}")
+            if ok:
+                written += 1
 
-        print(f"\nWrote {written}/{len(to_write)} blocks.")
-    finally:
-        r.close()
+    print(f"\nWrote {written}/{len(to_write)} blocks.")
+    return written
 
 
 if __name__ == "__main__":

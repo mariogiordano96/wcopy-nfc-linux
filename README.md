@@ -53,22 +53,24 @@ sudo apt-get install -y libnfc-bin libnfc-dev mfoc socat
 
 ## Uso
 
-Tutti gli script si collegano di default a `/dev/hidraw1` (override con `--dev`). Ogni script
-ha un `--help` con esempi — questa è solo una mappa rapida di cosa usare per cosa.
+**Punto di ingresso unico: `nfctool.py`.** Tutte le operazioni passano da qui, con un
+sottocomando per ciascuna. Aiuto generale: `python3 nfctool.py --help`; aiuto di un
+sottocomando: `python3 nfctool.py <comando> --help`. Default device `/dev/hidraw1`
+(override con `--dev` su ogni sottocomando).
 
 ### Leggere una carta
 
 ```
-python3 nfc_read.py                       # tutti i 16 settori, chiave default FFFFFFFFFFFF
-python3 nfc_read.py --sectors 0-3         # solo i primi 4 settori
-python3 nfc_read.py --key A0A1A2A3A4A5 --key-type B
-python3 nfc_read.py --save carta.json     # salva anche un dump JSON (UID+chiave+blocchi)
+python3 nfctool.py read                       # tutti i 16 settori, chiave default FFFFFFFFFFFF
+python3 nfctool.py read --sectors 0-3         # solo i primi 4 settori
+python3 nfctool.py read --key A0A1A2A3A4A5 --key-type B
+python3 nfctool.py read --save carta.json     # salva anche un dump JSON (UID+chiave+blocchi)
 ```
 
 ### Non conosci la chiave? Provare le chiavi default note
 
 ```
-python3 nfc_keycheck.py
+python3 nfctool.py keycheck
 ```
 
 Prova un dizionario di chiavi Mifare Classic pubblicamente note (stile `mfoc`) su ogni settore
@@ -77,24 +79,24 @@ e mostra quali funzionano, poi legge i settori autenticati con successo.
 ### Backup / restore completo di una carta
 
 ```
-python3 nfc_read.py --save carta.json
-python3 nfc_write_dump.py carta.json                    # scrive solo i blocchi dati (sicuro)
-python3 nfc_write_dump.py carta.json --include-trailers # anche i trailer (rischioso se sbagli)
+python3 nfctool.py read --save carta.json
+python3 nfctool.py write-dump carta.json                    # scrive solo i blocchi dati (sicuro)
+python3 nfctool.py write-dump carta.json --include-trailers # anche i trailer (rischioso se sbagli)
 ```
 
 ### Cambiare l'UID (solo carte "magic"/CUID)
 
 ```
-python3 nfc_write_uid.py --uid AABBCCDD
+python3 nfctool.py write-uid --uid AABBCCDD
 ```
 
 Funziona solo su carte clone con UID riscrivibile (non sulle Mifare Classic NXP originali,
-dove block 0 è bloccato in fabbrica — in quel caso lo script fallisce in modo pulito).
+dove block 0 è bloccato in fabbrica — in quel caso il comando fallisce in modo pulito).
 
 ### Formattare una carta (azzerare dati, ripristinare trailer standard)
 
 ```
-python3 nfc_format.py
+python3 nfctool.py format
 ```
 
 Non tocca mai block 0 (l'UID).
@@ -102,13 +104,15 @@ Non tocca mai block 0 (l'UID).
 ### Attacco a chiavi sconosciute (DarkSide / nested) via mfoc
 
 ```
-./run_with_libnfc.sh nfc-list             # verifica che il bridge funzioni
-./run_with_libnfc.sh mfoc -O dump.mfd     # attacco completo, dump in formato .mfd standard
+python3 nfctool.py mfoc -- nfc-list           # verifica che il bridge funzioni
+python3 nfctool.py mfoc -- mfoc -O dump.mfd   # attacco completo, dump in formato .mfd standard
 ```
 
-`run_with_libnfc.sh` avvia automaticamente il bridge (`pn532_bridge.py`) che traduce il
-protocollo PN532-su-UART di libnfc nel nostro framing USB-HID. Il dump `.mfd` prodotto da
-`mfoc` è compatibile con tutto l'ecosistema Mifare (Proxmark, MIFARE Classic Tool, ecc.).
+Il sottocomando `mfoc` avvia automaticamente il bridge (`pn532_bridge.py` via
+`run_with_libnfc.sh`) che traduce il protocollo PN532-su-UART di libnfc nel nostro framing
+USB-HID, poi esegue il comando libnfc indicato dopo `--` (qualsiasi tool: `mfoc`, `mfcuk`,
+`nfc-list`...). Il dump `.mfd` prodotto da `mfoc` è compatibile con tutto l'ecosistema Mifare
+(Proxmark, MIFARE Classic Tool, ecc.).
 
 **Limite conosciuto**: l'algoritmo darkside/nested vero e proprio non è mai stato esercitato nei
 test (tutte le carte disponibili usavano la chiave default, risolta nella fase di dizionario di
@@ -121,11 +125,17 @@ funzionante end-to-end.
   PN532/Mifare, non presente in nessuna cattura disponibile. Vedi `NOTES.md` per i dettagli.
 - **Carte 125kHz** (sezione "ID Card" del software originale): protocollo USB mai catturato.
 
-## Script storici / di analisi (non per uso quotidiano)
+## Script sottostanti e script storici
 
-`probe2.py`, `probe3.py`, `replay.py`, `nfc_tool.py`, `nfc_tool2.py` sono gli script usati
+`nfctool.py` è solo un guscio sottile: ogni sottocomando richiama la stessa logica esposta dai
+moduli `nfc_read.py`, `nfc_keycheck.py`, `nfc_write_uid.py`, `nfc_write_dump.py`, `nfc_format.py`
+(ciascuno è anche eseguibile direttamente come script standalone con la stessa CLI, se preferito).
+`pn532_bridge.py` e `run_with_libnfc.sh` restano script separati, richiamati dal sottocomando
+`mfoc`.
+
+`probe2.py`, `probe3.py`, `replay.py`, `nfc_tool.py`, `nfc_tool2.py` sono invece gli script usati
 durante la fase di reverse engineering iniziale (replay byte-per-byte della cattura originale,
 test del checksum, ecc.). Dipendono da file temporanei (`/tmp/hid_dump_full.tsv`) generati al
 momento dall'analisi della cattura e non sono pensati per l'uso normale — restano nel repo come
-documentazione storica di come si è arrivati al protocollo decifrato in `nfc_read.py`. Per l'uso
-quotidiano usa gli script descritti sopra.
+documentazione storica di come si è arrivati al protocollo decifrato. Per l'uso quotidiano usa
+`nfctool.py`.

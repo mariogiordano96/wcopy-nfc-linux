@@ -194,33 +194,49 @@ def main():
     key = bytes.fromhex(args.key)
     if len(key) != 6:
         sys.exit("key must be exactly 6 bytes (12 hex chars)")
-    key_type = 0x60 if args.key_type == "A" else 0x61
     sectors = parse_sectors(args.sectors)
 
     r = Reader(args.dev)
     try:
-        print("Syncing with device...")
-        if not r.sync():
+        if not sync_and_handshake(r):
             sys.exit("FAILED: could not sync with device (is it freshly plugged in?)")
-        print(f"Synced (seq=0x{r.seq:04x}). Running init handshake...")
-        r.init_handshake()
-
-        print("Looking for a card...")
-        uid, blocks = r.read_card(key=key, sectors=sectors, key_type=key_type)
-        if uid is None:
-            sys.exit("No card detected.")
-        print(f"UID: {uid.hex().upper()}\n")
-        for b in sorted(blocks):
-            sector = b // 4
-            print(f"sector {sector:2d} block {b:3d}: {blocks[b].hex()}")
-        total_blocks = sum(4 for _ in sectors)
-        print(f"\nRead {len(blocks)}/{total_blocks} blocks ({len(blocks)//4 if blocks else 0} sectors authenticated with key {args.key}).")
-
-        if args.save:
-            save_dump(args.save, uid, args.key, args.key_type, blocks)
-            print(f"\nDump saved to {args.save}")
+        do_read(r, args.key, args.key_type, sectors, args.save)
     finally:
         r.close()
+
+
+def sync_and_handshake(r):
+    print("Syncing with device...")
+    if not r.sync():
+        return False
+    print(f"Synced (seq=0x{r.seq:04x}). Running init handshake...")
+    r.init_handshake()
+    return True
+
+
+def do_read(r, key_hex, key_type_letter, sectors, save_path=None):
+    """Read `sectors` with `key_hex`/`key_type_letter`, print every block, and
+    optionally save a JSON dump. Returns (uid, blocks) or (None, {}) if no card."""
+    key = bytes.fromhex(key_hex)
+    key_type = 0x60 if key_type_letter == "A" else 0x61
+
+    print("Looking for a card...")
+    uid, blocks = r.read_card(key=key, sectors=sectors, key_type=key_type)
+    if uid is None:
+        print("No card detected.")
+        return None, {}
+    print(f"UID: {uid.hex().upper()}\n")
+    for b in sorted(blocks):
+        sector = b // 4
+        print(f"sector {sector:2d} block {b:3d}: {blocks[b].hex()}")
+    total_blocks = sum(4 for _ in sectors)
+    print(f"\nRead {len(blocks)}/{total_blocks} blocks "
+          f"({len(blocks)//4 if blocks else 0} sectors authenticated with key {key_hex}).")
+
+    if save_path:
+        save_dump(save_path, uid, key_hex, key_type_letter, blocks)
+        print(f"\nDump saved to {save_path}")
+    return uid, blocks
 
 
 if __name__ == "__main__":
