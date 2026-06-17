@@ -95,6 +95,15 @@ def cmd_mfoc(args):
     sys.exit(rc)
 
 
+def cmd_gui(args):
+    try:
+        import nfc_gui
+    except ImportError as e:
+        sys.exit(f"GUI dependencies not available ({e}). Install with: "
+                 f"sudo apt install python3-gi gir1.2-gtk-3.0")
+    nfc_gui.main()
+
+
 def build_parser():
     ap = argparse.ArgumentParser(
         prog="nfctool.py",
@@ -108,7 +117,8 @@ def build_parser():
                "  %(prog)s write-dump carta.json               restore a saved dump\n"
                "  %(prog)s format                             reset data+trailers to factory defaults\n"
                "  %(prog)s mfoc -- mfoc -O dump.mfd            run mfoc through the libnfc bridge\n"
-               "  %(prog)s mfoc -- nfc-list                    run any libnfc tool the same way\n",
+               "  %(prog)s mfoc -- nfc-list                    run any libnfc tool the same way\n"
+               "  %(prog)s gui                                 launch the graphical interface\n",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = ap.add_subparsers(dest="command", required=True)
@@ -170,6 +180,12 @@ def build_parser():
     p.add_argument("libnfc_command", nargs=argparse.REMAINDER,
                     help="command to run, e.g. -- mfoc -O dump.mfd")
     p.set_defaults(func=cmd_mfoc)
+
+    p = sub.add_parser("gui", help="launch the GTK3 graphical interface",
+                        description="Launch the GTK3 GUI (read/keycheck/write-uid/write-dump/"
+                                    "format/mfoc), a graphical front-end for the same operations "
+                                    "as the other subcommands. Requires python3-gi + gir1.2-gtk-3.0.")
+    p.set_defaults(func=cmd_gui)
 
     return ap
 
