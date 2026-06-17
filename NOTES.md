@@ -200,3 +200,35 @@ l'infrastruttura di trasporto è validata. Per testarlo davvero serve una carta 
 settore a chiave non-default. `nfc-list` mostra anche errori ("Unexpected PN53x reply") durante
 la fase di probe ISO14443B che fa per conto suo — irrilevante per `mfoc` (lavora solo su
 ISO14443A) ma da tenere a mente se si usano altri tool libnfc più generici.
+
+## Modalità 125kHz "ID Card" — analisi parziale (non risolta)
+
+Il software ufficiale ha una sezione separata "ID Card" per tessere **125kHz** (EM4100/T5577?),
+diversa dalla sezione "IC Card" 13.56MHz reverse-engineerata sopra. Protocollo USB mai catturato
+fino a questo punto.
+
+Ottenuta una prima cattura USBPcap da Windows di questa modalità
+(`pcap.lettura.ebip.pcapng.125k.pcapng`, 286 pacchetti HID, ~74s), con i seguenti risultati:
+
+- **Wrapper USB-HID identico al lato 13.56MHz**: formula di checksum, framing e contatore `seq`
+  verificati al 100% su tutti i 286 pacchetti di questa cattura — non è un protocollo separato a
+  livello di trasporto, solo il contenuto applicativo cambia.
+- Identificato un nuovo comando custom **`0x65`** (argomento fisso a 10 byte
+  `05 1e 48 e8 01 00 81 01 18 01`), inviato in loop stretto insieme al comando di init/config
+  `0x40` già noto (stessi argomenti di `init_handshake()`) — questo loop è ciò che gira mentre la
+  sezione "ID Card" del software ufficiale è in attesa/polling di un tag 125kHz.
+- **Non risolto**: questa cattura specifica non mostra mai il rilevamento effettivo di un tag — la
+  risposta a `0x65` (`05 31 00 53 56 11`) resta costante per tutta la durata della cattura, quindi
+  il formato della risposta "tag presente" è ancora sconosciuto.
+- Tentato il replay live dello stesso loop di poll `0x65`/`0x40` sull'hardware reale con un tag
+  125kHz fisicamente appoggiato sul lettore (due tentativi, tag centrato/vicino) — nessuna risposta
+  è mai differita dalla baseline idle. Quindi: o `0x65` non è il comando di trigger della lettura, o
+  il tipo di tag non è compatibile con questo lettore, o il posizionamento sull'antenna è più
+  delicato che sul 13.56MHz. Inconclusivo — **non è dimostrato che `0x65` sia il comando giusto**.
+- Per questo test è stato scritto uno script di probe live (`nfc_id_card.py`, sottocomando
+  `nfctool.py id-poll`), poi **rimosso su richiesta dell'utente** non avendo dato risultati — da
+  non ricreare speculativamente; se si riprende questo lavoro, decidere prima se ritentare l'approccio
+  di probe live oppure procedere direttamente a una nuova cattura Windows dedicata (più affidabile),
+  catturando l'intero flusso "ID Card" → Read con il tag sul lettore da prima della pressione del
+  bottone fino a una lettura confermata riuscita, idealmente con la GUI che mostra a schermo il dato
+  letto per poter verificare la cattura contro un valore noto.
