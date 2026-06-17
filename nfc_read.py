@@ -107,6 +107,15 @@ class Reader:
             return None
         return bytes(resp[3:19])
 
+    def mifare_write(self, block, data16):
+        if len(data16) != 16:
+            raise ValueError("block data must be exactly 16 bytes")
+        tfi_pd = bytes([0xd4, 0x40, 0x01, 0xa0, block]) + bytes(data16)
+        resp = self._pn532(tfi_pd)
+        if resp is None or len(resp) < 3 or resp[0] != 0xd5:
+            return False
+        return resp[2] == 0x00
+
     def read_card(self, key=b"\xff\xff\xff\xff\xff\xff", sectors=range(16), key_type=0x60):
         uid = self.list_passive_target()
         if uid is None:
