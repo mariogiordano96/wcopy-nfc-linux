@@ -1,0 +1,124 @@
+# Lettore RFID/NFC USB su Kali Linux — stato indagine
+
+## Dispositivo
+- **NSCCN "wCopy Smart Reader"**, USB ID `0416:b030` (Winbond, marca riusata da molti cloni cinesi)
+- Software ufficiale: **nfcPro.exe** ("WBW NFC"), distribuito anche da altri siti/brand
+  (nsccn.com, nfccopy.com, nfcreader.ourword.press) — è un tool generico riusato da vari
+  produttori che rivendono lo stesso hardware OEM
+- Dispositivo USB composito, due interfacce:
+  - Interfaccia 0: **HID** (Interrupt IN 0x81 / OUT 0x02, 64 byte, no Report ID, no Feature Report)
+    → bind kernel: `hid-generic`, esposta su `/dev/hidraw1`
+  - Interfaccia 1: **Mass Storage** (la "pendrive" con l'autorun) → `/dev/sda`,
+    contiene solo un file `.url` che punta al download del software Windows
+
+## Report descriptor HID (letto via ioctl HIDIOCGRDESC)
+```
+05 01 09 00 a1 01 15 00 25 ff 19 01 29 08 95 40 75 08 81 02 19 01 29 08 91 02 c0
+```
+= Generic Desktop Page, Usage 0x00 (Undefined), Input report 64 byte, Output report
+64 byte, **nessun Report ID, nessun Feature Report**. Descriptor "generico" tipico di
+tante board USB-HID economiche (es. template Microchip Generic HID).
+
+## Perché Wine non funziona
+- Il programma Windows usa la libreria open source **hidapi** (`hid_open`, `hid_read`,
+  `hid_get_feature_report`...) — confermato da `strings` sul binario
+- Wine (`winebus`) **non enumera mai** il nostro device (VID 0416/PID b030) nella lista HID
+  standard, nonostante i permessi su `/dev/hidraw1` siano corretti (verificato con
+  `WINEDEBUG=+hid,+setupapi,+winebus`)
+- Ipotesi più probabile: il kernel Linux interpreta il report descriptor (Generic Desktop
+  Page) come un device con assi assoluti e crea un nodo evdev (`/proc/bus/input/devices`
+  mostra `EV=9`, bit ABS settato) — Wine probabilmente classifica il device come
+  "joystick-like" e lo esclude dall'enumerazione HID standard per evitare doppioni col
+  suo backend SDL/joystick
+- Il programma crasha sempre allo stesso indirizzo (`0041393D`, page fault su read
+  offset +8 — tipica dereferenziazione di puntatore nullo/vtable), consistente con: la
+  lista dei reader HID è vuota → l'app accede a un oggetto/device non trovato
+
+## Cosa NON ha funzionato
+- Reverse engineering "alla cieca": ho provato a costruire frame ispirati al protocollo
+  di [`charlysan/pyrfidhid`](https://github.com/charlysan/pyrfidhid) (libreria per lettori
+  RFID HID cinesi simili, VID/PID default `ffff:0035`) — ma quella libreria usa **Feature
+  Report**, che il nostro descriptor non definisce affatto. Frame di test (beep, read)
+  adattati a Input/Output Report da 64 byte non hanno prodotto nessuna risposta né
+  reazione fisica (niente beep) — nessun segnale per iterare, quindi niente di affidabile.
+
+## Setup di sistema già fatto (persistente)
+- Modulo `usbmon` caricato (`sudo modprobe usbmon`) — da ricaricare ad ogni riavvio se
+  serve ricatturare traffico USB
+- Permessi `/dev/usbmon*` → gruppo `wireshark` (fix manuale via chgrp/chmod, **non
+  persistente al reboot**, eventualmente serve una regola udev se si vuole rendere fisso)
+- Regola udev **persistente** già installata: `/etc/udev/rules.d/99-rfid-reader.rules`
+  → dà accesso al gruppo `plugdev` su `/dev/hidraw*` per VID:PID `0416:b030`
+
+## File di lavoro (cartella `~/wcopy_re/`)
+- `nfcPro_wbw.exe` — installer/software ufficiale scaricato (PE32, usa hidapi)
+- `pyrfidhid_core.py` — codice di riferimento del progetto open source (protocollo
+  diverso, ma framing SOM/EOM/XOR-CRC riusabile come ipotesi di partenza)
+- `read_descriptor.py` — script che legge il report descriptor HID via ioctl
+- `probe.py` — script di test per inviare frame e ascoltare risposte su `/dev/hidraw1`
+  (nessun comando distruttivo, solo letture/beep)
+- `capture.pcapng`, `capture2.pcapng` — catture usbmon dei tentativi con Wine (nessun
+  traffico utile: il device non viene mai contattato sull'endpoint HID, solo SCSI
+  polling della mass storage)
+- `wine_run*.log` — log di debug di Wine (vari tentativi)
+
+## Prossimo passo deciso
+Catturare il traffico USB **reale** tra il software ufficiale e il device su una macchina
+**Windows vera** (anche VM temporanea con USB passthrough), usando Wireshark + USBPcap,
+durante un'operazione di "Read" con una carta NFC appoggiata. Una volta ottenuto il file
+`.pcapng` con i byte veri del comando e della risposta, si scrive uno script Python
+(via `/dev/hidraw1`, accesso diretto, niente driver kernel da scrivere) che replica il
+protocollo su Kali.
+
+**Stato: cattura Windows fornita e analizzata con successo — protocollo decifrato completamente.**
+
+## Cattura Windows analizzata (`pcap.lettura.ebip.pcapng`, 2026-06-17)
+USBPcap da Windows 10, lettura riuscita di una carta EBIP (Mifare Classic, UID `45:3E:39:51`)
+con l'app ufficiale. 2802 pacchetti HID interrupt (64 byte) su endpoint 0x02 (OUT)/0x81 (IN).
+
+### Struttura del pacchetto (decifrata al 100%, verificata su tutti i 2802 pacchetti)
+```
+[dir][len][seq_lo][seq_hi][contenuto...][checksum][EOM]  + padding a zero fino a 64 byte
+```
+- `dir`: `0x01` = host→device (OUT), `0x02` = device→host (IN)
+- `len`: lunghezza totale del frame valido (byte 0..len-1), il resto è padding
+- `seq_lo`,`seq_hi`: contatore a 16 bit **little-endian**, condiviso, si incrementa di **+1 ad ogni
+  singola transazione USB** (sia OUT che IN), in ordine stretto. Parte da un valore fisso al
+  power-on del device (osservato: sempre `0x0c12` = 3090 — probabilmente dovuto a traffico di
+  enumerazione/early-init prima dell'inizio del protocollo applicativo, non casuale).
+- `EOM`: `0xfe` per i frame OUT, `0xfd` per i frame IN
+- **checksum**: `NOT(somma di tutti i byte da `dir` fino alla fine del `contenuto`) & 0xFF`
+  (complemento a uno della somma, non complemento a due). **Validato rigorosamente dal device**:
+  un singolo bit alterato nel checksum (anche con seq/contenuto corretti) → nessuna risposta.
+  Formula trovata leggendo il binario `nfcPro_wbw.exe` (~/wcopy_re/) con radare2:
+  funzione `fcn.0040ef90` (chiama `fcn.00402ad0` → `hid_write`), verificata al 100% su tutti
+  i 2802 pacchetti della cattura.
+- **`contenuto`**: dentro c'è incapsulato un frame **PN532 standard**: `ff 00 00 00 LEN TFI PD...`
+  dove `LEN` = numero byte di TFI+PD, `TFI`=`0xd4` (host→PN532) o `0xd5` (PN532→host), seguito dai
+  comandi PN532 reali (es. `0x4a`=InListPassiveTarget, `0x40`=InDataExchange, `0x08`=WriteRegister,
+  `0x06`=ReadRegister, `0x32`=RFConfiguration). I frame IN (device→host) non hanno il prefisso
+  `ff 00 00 00 LEN`, il PN532-frame parte subito dopo l'header.
+- Comandi MIFARE osservati: autenticazione con chiave default `FFFFFFFFFFFF` (formato InDataExchange
+  Mifare-auth con UID esplicito: `60/61 BLOCK KEY(6) UID(4)`), letture blocco standard.
+
+### Validato su hardware reale (Kali, `/dev/hidraw1`)
+- **Replay byte-per-byte dell'intera cattura: 1401/1401 coppie OUT/IN corrispondono esattamente**
+  (incluso l'intero ciclo di lettura PN532 con la stessa carta EBIP) — partendo da un device
+  appena riconnesso (power-cycle pulito).
+- **Comando costruito da zero con la formula di checksum**: dopo un replay fedele dell'handshake
+  iniziale (i primi ~48 scambi), un `InListPassiveTarget` PN532 costruito interamente in Python
+  (nessun byte copiato dalla cattura) è stato accettato dal device e ha restituito correttamente
+  l'UID della carta. Conferma che la formula è generale, non solo "decorativa".
+- Script di lavoro: `~/card_reader/replay.py` (replay fedele), `~/card_reader/nfc_tool2.py`
+  (costruzione comando da zero + replay parziale dell'handshake).
+- **Nota importante**: il device sembra richiedere che l'handshake iniziale (sequenza di comandi
+  `68 xx`/`69 xx`/`62 01 06...`/`40 50 04 05...`) venga eseguito almeno una volta dopo il power-on
+  prima di accettare comandi PN532 (`d4`/`d5`) come InListPassiveTarget — non testato se è
+  strettamente necessario o se si può saltare direttamente a InListPassiveTarget su device vergine.
+  Inoltre il device sembra NON tollerare bene pacchetti malformati/rifiutati in sequenza (richiesto
+  power-cycle per recovery pulito durante i test) — da verificare se è necessario in uso normale.
+
+### Prossimo passo possibile
+Scrivere uno script Python completo e generico (handshake + InListPassiveTarget + auth/read per
+blocco, parametrizzabile per UID/chiavi/blocchi arbitrari) per leggere qualsiasi carta Mifare
+Classic-compatibile dal lettore su Kali, senza dipendere da una cattura specifica.
