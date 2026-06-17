@@ -144,3 +144,24 @@ cattura Windows originale (blocchi dati a zero, trailer di settore con access bi
   diverse per settore servirebbe estendere la CLI per accettare una mappa settore→chiave.
 - Nessun retry/resync automatico a metà lettura se un singolo comando va in timeout (interrompe
   semplicemente quel settore).
+
+### Funzioni aggiunte dopo l'analisi della GUI ufficiale (via Wine, screenshot)
+App ufficiale = "Super RFID Copier NS208" (NFC Copy v2023.03.14.01). Sezione "IC Card" (13.56MHz,
+quella reverse-engineerata) con bottoni: Start decoding (DarkSide/nested attack), Card number,
+Write card, Lock UFUID, Format card, Import dump, Save data. Sezione separata "ID Card" per
+**125kHz** (EM4100/T5577?) — protocollo USB completamente diverso, mai catturato.
+
+Implementati e testati live:
+- `nfc_keycheck.py`: dictionary attack con chiavi default Mifare note (stile mfoc).
+- `nfc_write_uid.py`: riscrive block 0 con nuovo UID (ricalcola BCC) — solo carte magic/CUID.
+- `nfc_read.py --save FILE.json` + `nfc_write_dump.py`: backup/restore completo dump.
+- `nfc_format.py`: azzera blocchi dati e ripristina trailer standard (`FFFFFFFFFFFF` + `FF0780`
+  + GPB) per ogni settore, block 0 mai toccato.
+
+### Non implementato: Lock UFUID
+**Comando non noto** — non è un comando Mifare/PN532 standard, è un comando "backdoor" specifico
+del chip della carta magic (UFUID), diverso per produttore. Non presente nella cattura
+`pcap.lettura.ebip.pcapng` (verificato: solo i comandi già noti). Operazione **irreversibile**
+(la carta perde la capacità di riscrivere l'UID). Serve una nuova cattura USBPcap dedicata di
+quel pulsante specifico, su una carta sacrificabile, per decodificarlo — **non tentato**, in
+pausa su richiesta dell'utente (2026-06-17).
