@@ -18,9 +18,9 @@ def main():
         description="Write a previously saved JSON dump (nfc_read.py --save) back onto the "
                      "card currently on the reader.",
         epilog="Examples:\n"
-               "  %(prog)s carta.json                          restore data blocks only (safe default)\n"
-               "  %(prog)s carta.json --include-trailers        also restore sector trailers (keys/access bits)\n"
-               "  %(prog)s carta.json --key FFFFFFFFFFFF        use a different key than the one in the dump\n"
+               "  %(prog)s card.json                          restore data blocks only (safe default)\n"
+               "  %(prog)s card.json --include-trailers        also restore sector trailers (keys/access bits)\n"
+               "  %(prog)s card.json --key FFFFFFFFFFFF        use a different key than the one in the dump\n"
                "\n"
                "By default block 0 and sector trailers (block %% 4 == 3) are skipped, since\n"
                "writing the wrong trailer can permanently lock a sector.",

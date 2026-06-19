@@ -172,7 +172,7 @@ def main():
                "  %(prog)s                              read all 16 sectors with the default key\n"
                "  %(prog)s --sectors 0-3                 read only the first 4 sectors\n"
                "  %(prog)s --key A0A1A2A3A4A5 --key-type B   use a non-default Key B\n"
-               "  %(prog)s --save carta.json             also save UID/key/blocks to a JSON dump\n"
+               "  %(prog)s --save card.json             also save UID/key/blocks to a JSON dump\n"
                "\n"
                "See also: nfc_keycheck.py (try several known default keys per sector),\n"
                "nfc_write_dump.py (write a saved dump back onto a card).",

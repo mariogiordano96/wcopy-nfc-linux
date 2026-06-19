@@ -111,10 +111,10 @@ def build_parser():
                      "Classic cards, and run libnfc/mfoc for unknown-key attacks.",
         epilog="Examples:\n"
                "  %(prog)s read                              read all sectors with the default key\n"
-               "  %(prog)s read --save carta.json             read and save a JSON dump\n"
+               "  %(prog)s read --save card.json             read and save a JSON dump\n"
                "  %(prog)s keycheck                           try known default keys per sector\n"
                "  %(prog)s write-uid --uid AABBCCDD           change the UID (magic cards only)\n"
-               "  %(prog)s write-dump carta.json               restore a saved dump\n"
+               "  %(prog)s write-dump card.json               restore a saved dump\n"
                "  %(prog)s format                             reset data+trailers to factory defaults\n"
                "  %(prog)s mfoc -- mfoc -O dump.mfd            run mfoc through the libnfc bridge\n"
                "  %(prog)s mfoc -- nfc-list                    run any libnfc tool the same way\n"

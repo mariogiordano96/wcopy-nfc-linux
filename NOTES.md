@@ -1,234 +1,240 @@
-# Lettore RFID/NFC USB su Kali Linux — stato indagine
+# USB RFID/NFC reader on Kali Linux — investigation status
 
-## Dispositivo
-- **NSCCN "wCopy Smart Reader"**, USB ID `0416:b030` (Winbond, marca riusata da molti cloni cinesi)
-- Software ufficiale: **nfcPro.exe** ("WBW NFC"), distribuito anche da altri siti/brand
-  (nsccn.com, nfccopy.com, nfcreader.ourword.press) — è un tool generico riusato da vari
-  produttori che rivendono lo stesso hardware OEM
-- Dispositivo USB composito, due interfacce:
-  - Interfaccia 0: **HID** (Interrupt IN 0x81 / OUT 0x02, 64 byte, no Report ID, no Feature Report)
-    → bind kernel: `hid-generic`, esposta su `/dev/hidraw1`
-  - Interfaccia 1: **Mass Storage** (la "pendrive" con l'autorun) → `/dev/sda`,
-    contiene solo un file `.url` che punta al download del software Windows
+## Device
+- **NSCCN "wCopy Smart Reader"**, USB ID `0416:b030` (Winbond, a brand reused by many Chinese clones)
+- Official software: **nfcPro.exe** ("WBW NFC"), also distributed by other sites/brands
+  (nsccn.com, nfccopy.com, nfcreader.ourword.press) — it's a generic tool reused by several
+  manufacturers who resell the same OEM hardware
+- Composite USB device, two interfaces:
+  - Interface 0: **HID** (Interrupt IN 0x81 / OUT 0x02, 64 bytes, no Report ID, no Feature Report)
+    → kernel bind: `hid-generic`, exposed as `/dev/hidraw1`
+  - Interface 1: **Mass Storage** (the "USB stick" with autorun) → `/dev/sda`,
+    contains only a `.url` file pointing to the Windows software download
 
-## Report descriptor HID (letto via ioctl HIDIOCGRDESC)
+## HID report descriptor (read via ioctl HIDIOCGRDESC)
 ```
 05 01 09 00 a1 01 15 00 25 ff 19 01 29 08 95 40 75 08 81 02 19 01 29 08 91 02 c0
 ```
-= Generic Desktop Page, Usage 0x00 (Undefined), Input report 64 byte, Output report
-64 byte, **nessun Report ID, nessun Feature Report**. Descriptor "generico" tipico di
-tante board USB-HID economiche (es. template Microchip Generic HID).
+= Generic Desktop Page, Usage 0x00 (Undefined), 64-byte Input report, 64-byte Output
+report, **no Report ID, no Feature Report**. A "generic" descriptor typical of
+many cheap USB-HID boards (e.g. the Microchip Generic HID template).
 
-## Perché Wine non funziona
-- Il programma Windows usa la libreria open source **hidapi** (`hid_open`, `hid_read`,
-  `hid_get_feature_report`...) — confermato da `strings` sul binario
-- Wine (`winebus`) **non enumera mai** il nostro device (VID 0416/PID b030) nella lista HID
-  standard, nonostante i permessi su `/dev/hidraw1` siano corretti (verificato con
+## Why Wine doesn't work
+- The Windows program uses the open-source **hidapi** library (`hid_open`, `hid_read`,
+  `hid_get_feature_report`...) — confirmed by running `strings` on the binary
+- Wine (`winebus`) **never enumerates** our device (VID 0416/PID b030) in the standard
+  HID list, even though permissions on `/dev/hidraw1` are correct (verified with
   `WINEDEBUG=+hid,+setupapi,+winebus`)
-- Ipotesi più probabile: il kernel Linux interpreta il report descriptor (Generic Desktop
-  Page) come un device con assi assoluti e crea un nodo evdev (`/proc/bus/input/devices`
-  mostra `EV=9`, bit ABS settato) — Wine probabilmente classifica il device come
-  "joystick-like" e lo esclude dall'enumerazione HID standard per evitare doppioni col
-  suo backend SDL/joystick
-- Il programma crasha sempre allo stesso indirizzo (`0041393D`, page fault su read
-  offset +8 — tipica dereferenziazione di puntatore nullo/vtable), consistente con: la
-  lista dei reader HID è vuota → l'app accede a un oggetto/device non trovato
+- Most likely hypothesis: the Linux kernel interprets the report descriptor (Generic Desktop
+  Page) as a device with absolute axes and creates an evdev node too
+  (`/proc/bus/input/devices` shows `EV=9`, `ABS` bit set) — Wine probably classifies the
+  device as "joystick-like" and excludes it from standard HID enumeration to avoid
+  duplicates with its own SDL/joystick backend
+- The program always crashes at the same address (`0041393D`, a read page fault at
+  offset +8 — a typical null pointer/vtable dereference), consistent with: the HID
+  reader list is empty → the app accesses an object/device it never found
 
-## Cosa NON ha funzionato
-- Reverse engineering "alla cieca": ho provato a costruire frame ispirati al protocollo
-  di [`charlysan/pyrfidhid`](https://github.com/charlysan/pyrfidhid) (libreria per lettori
-  RFID HID cinesi simili, VID/PID default `ffff:0035`) — ma quella libreria usa **Feature
-  Report**, che il nostro descriptor non definisce affatto. Frame di test (beep, read)
-  adattati a Input/Output Report da 64 byte non hanno prodotto nessuna risposta né
-  reazione fisica (niente beep) — nessun segnale per iterare, quindi niente di affidabile.
+## What did NOT work
+- "Blind" reverse engineering: tried building frames inspired by the protocol of
+  [`charlysan/pyrfidhid`](https://github.com/charlysan/pyrfidhid) (a library for similar
+  Chinese HID RFID readers, default VID/PID `ffff:0035`) — but that library uses **Feature
+  Report**, which our descriptor doesn't define at all. Test frames (beep, read) adapted
+  to 64-byte Input/Output Reports produced no response and no physical reaction
+  (no beep) — no signal to iterate on, so nothing reliable came out of it.
 
-## Setup di sistema già fatto (persistente)
-- Modulo `usbmon` caricato (`sudo modprobe usbmon`) — da ricaricare ad ogni riavvio se
-  serve ricatturare traffico USB
-- Permessi `/dev/usbmon*` → gruppo `wireshark` (fix manuale via chgrp/chmod, **non
-  persistente al reboot**, eventualmente serve una regola udev se si vuole rendere fisso)
-- Regola udev **persistente** già installata: `/etc/udev/rules.d/99-rfid-reader.rules`
-  → dà accesso al gruppo `plugdev` su `/dev/hidraw*` per VID:PID `0416:b030`
+## System setup already done (persistent)
+- `usbmon` module loaded (`sudo modprobe usbmon`) — needs reloading on every reboot if
+  USB traffic needs to be captured again
+- `/dev/usbmon*` permissions → `wireshark` group (manual fix via chgrp/chmod, **not
+  persistent across reboots**, would need a udev rule to make it permanent)
+- **Persistent** udev rule already installed: `/etc/udev/rules.d/99-rfid-reader.rules`
+  → grants the `plugdev` group access to `/dev/hidraw*` for VID:PID `0416:b030`
 
-## File di lavoro (cartella `~/wcopy_re/`)
-- `nfcPro_wbw.exe` — installer/software ufficiale scaricato (PE32, usa hidapi)
-- `pyrfidhid_core.py` — codice di riferimento del progetto open source (protocollo
-  diverso, ma framing SOM/EOM/XOR-CRC riusabile come ipotesi di partenza)
-- `read_descriptor.py` — script che legge il report descriptor HID via ioctl
-- `probe.py` — script di test per inviare frame e ascoltare risposte su `/dev/hidraw1`
-  (nessun comando distruttivo, solo letture/beep)
-- `capture.pcapng`, `capture2.pcapng` — catture usbmon dei tentativi con Wine (nessun
-  traffico utile: il device non viene mai contattato sull'endpoint HID, solo SCSI
-  polling della mass storage)
-- `wine_run*.log` — log di debug di Wine (vari tentativi)
+## Working files (folder `~/wcopy_re/`)
+- `nfcPro_wbw.exe` — downloaded official installer/software (PE32, uses hidapi)
+- `pyrfidhid_core.py` — reference code from the open-source project (different
+  protocol, but the SOM/EOM/XOR-CRC framing was reusable as a starting hypothesis)
+- `read_descriptor.py` — script that reads the HID report descriptor via ioctl
+- `probe.py` — test script for sending frames and listening for responses on `/dev/hidraw1`
+  (no destructive commands, only reads/beeps)
+- `capture.pcapng`, `capture2.pcapng` — usbmon captures of the Wine attempts (no
+  useful traffic: the device is never contacted on the HID endpoint, only SCSI
+  polling of the mass storage)
+- `wine_run*.log` — Wine debug logs (various attempts)
 
-## Prossimo passo deciso
-Catturare il traffico USB **reale** tra il software ufficiale e il device su una macchina
-**Windows vera** (anche VM temporanea con USB passthrough), usando Wireshark + USBPcap,
-durante un'operazione di "Read" con una carta NFC appoggiata. Una volta ottenuto il file
-`.pcapng` con i byte veri del comando e della risposta, si scrive uno script Python
-(via `/dev/hidraw1`, accesso diretto, niente driver kernel da scrivere) che replica il
-protocollo su Kali.
+## Decided next step
+Capture the **real** USB traffic between the official software and the device on an
+actual **Windows machine** (even a temporary VM with USB passthrough), using Wireshark +
+USBPcap, during a "Read" operation with an NFC card placed on the reader. Once the
+`.pcapng` file with the real command/response bytes is obtained, write a Python script
+(via `/dev/hidraw1`, direct access, no kernel driver to write) that replays the
+protocol on Kali.
 
-**Stato: cattura Windows fornita e analizzata con successo — protocollo decifrato completamente.**
+**Status: Windows capture provided and successfully analyzed — protocol fully decoded.**
 
-## Cattura Windows analizzata (`pcap.lettura.ebip.pcapng`, 2026-06-17)
-USBPcap da Windows 10, lettura riuscita di una carta EBIP (Mifare Classic, UID `45:3E:39:51`)
-con l'app ufficiale. 2802 pacchetti HID interrupt (64 byte) su endpoint 0x02 (OUT)/0x81 (IN).
+## Windows capture analyzed (`pcap.lettura.ebip.pcapng`, 2026-06-17)
+USBPcap from Windows 10, a successful read of an EBIP card (Mifare Classic, UID `45:3E:39:51`)
+with the official app. 2802 HID interrupt packets (64 bytes) on endpoint 0x02 (OUT)/0x81 (IN).
 
-### Struttura del pacchetto (decifrata al 100%, verificata su tutti i 2802 pacchetti)
+### Packet structure (100% decoded, verified against all 2802 packets)
 ```
-[dir][len][seq_lo][seq_hi][contenuto...][checksum][EOM]  + padding a zero fino a 64 byte
+[dir][len][seq_lo][seq_hi][content...][checksum][EOM]  + zero padding up to 64 bytes
 ```
 - `dir`: `0x01` = host→device (OUT), `0x02` = device→host (IN)
-- `len`: lunghezza totale del frame valido (byte 0..len-1), il resto è padding
-- `seq_lo`,`seq_hi`: contatore a 16 bit **little-endian**, condiviso, si incrementa di **+1 ad ogni
-  singola transazione USB** (sia OUT che IN), in ordine stretto. Parte da un valore fisso al
-  power-on del device (osservato: sempre `0x0c12` = 3090 — probabilmente dovuto a traffico di
-  enumerazione/early-init prima dell'inizio del protocollo applicativo, non casuale).
-- `EOM`: `0xfe` per i frame OUT, `0xfd` per i frame IN
-- **checksum**: `NOT(somma di tutti i byte da `dir` fino alla fine del `contenuto`) & 0xFF`
-  (complemento a uno della somma, non complemento a due). **Validato rigorosamente dal device**:
-  un singolo bit alterato nel checksum (anche con seq/contenuto corretti) → nessuna risposta.
-  Formula trovata leggendo il binario `nfcPro_wbw.exe` (~/wcopy_re/) con radare2:
-  funzione `fcn.0040ef90` (chiama `fcn.00402ad0` → `hid_write`), verificata al 100% su tutti
-  i 2802 pacchetti della cattura.
-- **`contenuto`**: dentro c'è incapsulato un frame **PN532 standard**: `ff 00 00 00 LEN TFI PD...`
-  dove `LEN` = numero byte di TFI+PD, `TFI`=`0xd4` (host→PN532) o `0xd5` (PN532→host), seguito dai
-  comandi PN532 reali (es. `0x4a`=InListPassiveTarget, `0x40`=InDataExchange, `0x08`=WriteRegister,
-  `0x06`=ReadRegister, `0x32`=RFConfiguration). I frame IN (device→host) non hanno il prefisso
-  `ff 00 00 00 LEN`, il PN532-frame parte subito dopo l'header.
-- Comandi MIFARE osservati: autenticazione con chiave default `FFFFFFFFFFFF` (formato InDataExchange
-  Mifare-auth con UID esplicito: `60/61 BLOCK KEY(6) UID(4)`), letture blocco standard.
+- `len`: total length of the valid frame (bytes 0..len-1), the rest is padding
+- `seq_lo`,`seq_hi`: a 16-bit **little-endian** counter, shared, incremented by **+1 on every
+  single USB transaction** (both OUT and IN), in strict order. Starts at a fixed value at
+  device power-on (observed: always `0x0c12` = 3090 — probably due to enumeration/early-init
+  traffic before the application protocol starts, not random).
+- `EOM`: `0xfe` for OUT frames, `0xfd` for IN frames
+- **checksum**: `NOT(sum of all bytes from `dir` to the end of `content`) & 0xFF`
+  (one's complement of the sum, not two's complement). **Strictly validated by the device**:
+  a single altered bit in the checksum (even with correct seq/content) → no response at all.
+  Formula found by reading the `nfcPro_wbw.exe` binary (`~/wcopy_re/`) with radare2:
+  function `fcn.0040ef90` (calls `fcn.00402ad0` → `hid_write`), verified 100% against all
+  2802 packets of the capture.
+- **`content`**: a standard **PN532 frame** is encapsulated inside: `ff 00 00 00 LEN TFI PD...`
+  where `LEN` = number of TFI+PD bytes, `TFI`=`0xd4` (host→PN532) or `0xd5` (PN532→host), followed
+  by the real PN532 commands (e.g. `0x4a`=InListPassiveTarget, `0x40`=InDataExchange,
+  `0x08`=WriteRegister, `0x06`=ReadRegister, `0x32`=RFConfiguration). IN frames (device→host)
+  don't have the `ff 00 00 00 LEN` prefix, the PN532 frame starts right after the header.
+- MIFARE commands observed: authentication with default key `FFFFFFFFFFFF` (InDataExchange
+  Mifare-auth format with explicit UID: `60/61 BLOCK KEY(6) UID(4)`), standard block reads.
 
-### Validato su hardware reale (Kali, `/dev/hidraw1`)
-- **Replay byte-per-byte dell'intera cattura: 1401/1401 coppie OUT/IN corrispondono esattamente**
-  (incluso l'intero ciclo di lettura PN532 con la stessa carta EBIP) — partendo da un device
-  appena riconnesso (power-cycle pulito).
-- **Comando costruito da zero con la formula di checksum**: dopo un replay fedele dell'handshake
-  iniziale (i primi ~48 scambi), un `InListPassiveTarget` PN532 costruito interamente in Python
-  (nessun byte copiato dalla cattura) è stato accettato dal device e ha restituito correttamente
-  l'UID della carta. Conferma che la formula è generale, non solo "decorativa".
-- Script di lavoro: `~/card_reader/replay.py` (replay fedele), `~/card_reader/nfc_tool2.py`
-  (costruzione comando da zero + replay parziale dell'handshake).
-- **Nota importante**: il device sembra richiedere che l'handshake iniziale (sequenza di comandi
-  `68 xx`/`69 xx`/`62 01 06...`/`40 50 04 05...`) venga eseguito almeno una volta dopo il power-on
-  prima di accettare comandi PN532 (`d4`/`d5`) come InListPassiveTarget — non testato se è
-  strettamente necessario o se si può saltare direttamente a InListPassiveTarget su device vergine.
-  Inoltre il device sembra NON tollerare bene pacchetti malformati/rifiutati in sequenza (richiesto
-  power-cycle per recovery pulito durante i test) — da verificare se è necessario in uso normale.
+### Validated on real hardware (Kali, `/dev/hidraw1`)
+- **Byte-for-byte replay of the whole capture: 1401/1401 OUT/IN pairs match exactly**
+  (including the entire PN532 read cycle with the same EBIP card) — starting from a device
+  that was just freshly reconnected (clean power-cycle).
+- **Command built from scratch with the checksum formula**: after a faithful replay of the
+  initial handshake (the first ~48 exchanges), a PN532 `InListPassiveTarget` built entirely in
+  Python (no bytes copied from the capture) was accepted by the device and correctly returned
+  the card's UID. Confirms the formula is general, not just "decorative".
+- Working scripts: `~/card_reader/replay.py` (faithful replay), `~/card_reader/nfc_tool2.py`
+  (from-scratch command construction + partial handshake replay).
+- **Important note**: the device seems to require that the initial handshake (sequence of
+  commands `68 xx`/`69 xx`/`62 01 06...`/`40 50 04 05...`) be performed at least once after
+  power-on before it accepts PN532 commands (`d4`/`d5`) such as InListPassiveTarget — not
+  tested whether this is strictly necessary or whether InListPassiveTarget can be sent directly
+  on a freshly-powered device. The device also doesn't seem to tolerate malformed/rejected
+  packets well in sequence (a power-cycle was needed for clean recovery during tests) — to be
+  verified whether this matters for normal use.
 
-### Script generico funzionante: `nfc_read.py`
-Lettore Mifare Classic generico per il wCopy Smart Reader, **nessuna dipendenza da una cattura
-specifica** — ogni comando (handshake, InListPassiveTarget, auth, read) è costruito da zero con
-la formula di checksum decifrata. Funzionalità:
-- `sync()`: trova il seq atteso dal device probando attorno al valore noto di boot (`0x0c12`),
-  utile sia su device appena collegato sia se la sessione precedente non è stata chiusa in modo
-  pulito (raggio di ricerca ±200).
-- `init_handshake()`: replica le 4 query/config iniziali osservate nella cattura (`0x68`
-  get-firmware-string, `0x69` get-serial-string, `0x62`/`0x40` comandi di init/config), con
-  contenuti hardcoded (niente file esterni necessari).
-- `read_card(key, sectors, key_type)`: InListPassiveTarget → per ogni settore, autentica
-  (Key A/B, default `FFFFFFFFFFFF`) e legge i 4 blocchi.
+### Working generic script: `nfc_read.py`
+Generic Mifare Classic reader for the wCopy Smart Reader, **no dependency on any specific
+capture** — every command (handshake, InListPassiveTarget, auth, read) is built from scratch
+with the decoded checksum formula. Features:
+- `sync()`: finds the seq expected by the device by probing around the known boot value
+  (`0x0c12`), useful both on a freshly-connected device and if the previous session wasn't
+  closed cleanly (search radius ±200).
+- `init_handshake()`: replicates the 4 initial queries/config commands observed in the
+  capture (`0x68` get-firmware-string, `0x69` get-serial-string, `0x62`/`0x40` init/config
+  commands), with hardcoded contents (no external files needed).
+- `read_card(key, sectors, key_type)`: InListPassiveTarget → for each sector, authenticate
+  (Key A/B, default `FFFFFFFFFFFF`) and read the 4 blocks.
 - CLI: `python3 nfc_read.py [--key HEX12] [--key-type A|B] [--sectors 0-15]`
 
-**Testato con successo** (2026-06-17) sulla carta EBIP catturata: UID `45:3E:39:51`, autenticati e
-letti 64/64 blocchi su 16 settori con la chiave default. Dati identici a quanto osservato nella
-cattura Windows originale (blocchi dati a zero, trailer di settore con access bits standard
-`FF 07 80 69` — la carta del test sembra "vuota"/campione, non un problema dello script).
+**Successfully tested** (2026-06-17) on the captured EBIP card: UID `45:3E:39:51`, authenticated
+and read 64/64 blocks across 16 sectors with the default key. Data identical to what was
+observed in the original Windows capture (data blocks at zero, sector trailer with standard
+access bits `FF 07 80 69` — the test card appears to be "blank"/sample, not a script issue).
 
-### Limiti noti / da approfondire
-- Non testato se `init_handshake()` è strettamente necessario prima di `list_passive_target()` su
-  un device davvero vergine (mai provato a saltarlo).
-- Una sola chiave/tipo per tutti i settori passati a `read_card()` — se una carta usa chiavi
-  diverse per settore servirebbe estendere la CLI per accettare una mappa settore→chiave.
-- Nessun retry/resync automatico a metà lettura se un singolo comando va in timeout (interrompe
-  semplicemente quel settore).
+### Known limits / to investigate further
+- Not tested whether `init_handshake()` is strictly necessary before `list_passive_target()`
+  on a genuinely fresh device (never tried skipping it).
+- A single key/type is used for all sectors passed to `read_card()` — if a card uses
+  different keys per sector, the CLI would need extending to accept a sector→key map.
+- No automatic retry/resync mid-read if a single command times out (it simply aborts that
+  sector).
 
-### Funzioni aggiunte dopo l'analisi della GUI ufficiale (via Wine, screenshot)
-App ufficiale = "Super RFID Copier NS208" (NFC Copy v2023.03.14.01). Sezione "IC Card" (13.56MHz,
-quella reverse-engineerata) con bottoni: Start decoding (DarkSide/nested attack), Card number,
-Write card, Lock UFUID, Format card, Import dump, Save data. Sezione separata "ID Card" per
-**125kHz** (EM4100/T5577?) — protocollo USB completamente diverso, mai catturato.
+### Features added after analyzing the official GUI (via Wine, screenshots)
+Official app = "Super RFID Copier NS208" (NFC Copy v2023.03.14.01). "IC Card" section
+(13.56MHz, the one reverse-engineered here) with buttons: Start decoding (DarkSide/nested
+attack), Card number, Write card, Lock UFUID, Format card, Import dump, Save data. A separate
+"ID Card" section for **125kHz** (EM4100/T5577?) — a completely different USB protocol, never
+captured.
 
-Implementati e testati live:
-- `nfc_keycheck.py`: dictionary attack con chiavi default Mifare note (stile mfoc).
-- `nfc_write_uid.py`: riscrive block 0 con nuovo UID (ricalcola BCC) — solo carte magic/CUID.
-- `nfc_read.py --save FILE.json` + `nfc_write_dump.py`: backup/restore completo dump.
-- `nfc_format.py`: azzera blocchi dati e ripristina trailer standard (`FFFFFFFFFFFF` + `FF0780`
-  + GPB) per ogni settore, block 0 mai toccato.
+Implemented and tested live:
+- `nfc_keycheck.py`: dictionary attack with known default Mifare keys (mfoc-style).
+- `nfc_write_uid.py`: rewrites block 0 with a new UID (recalculates the BCC) — magic/CUID
+  cards only.
+- `nfc_read.py --save FILE.json` + `nfc_write_dump.py`: full dump backup/restore.
+- `nfc_format.py`: zeroes data blocks and restores standard trailers (`FFFFFFFFFFFF` +
+  `FF0780` + GPB) for every sector, block 0 never touched.
 
-### Non implementato: Lock UFUID
-**Comando non noto** — non è un comando Mifare/PN532 standard, è un comando "backdoor" specifico
-del chip della carta magic (UFUID), diverso per produttore. Non presente nella cattura
-`pcap.lettura.ebip.pcapng` (verificato: solo i comandi già noti). Operazione **irreversibile**
-(la carta perde la capacità di riscrivere l'UID). Serve una nuova cattura USBPcap dedicata di
-quel pulsante specifico, su una carta sacrificabile, per decodificarlo — **non tentato**, in
-pausa su richiesta dell'utente (2026-06-17).
+### Not implemented: Lock UFUID
+**Command unknown** — it's not a standard Mifare/PN532 command, it's a chip-specific
+"backdoor" command for magic (UFUID) cards, different per manufacturer. Not present in the
+`pcap.lettura.ebip.pcapng` capture (verified: only already-known commands appear). An
+**irreversible** operation (the card loses the ability to rewrite its UID). Would need a
+dedicated USBPcap capture of that specific button, on an expendable card, to decode it —
+**not attempted**, paused at the user's request (2026-06-17).
 
-### DarkSide/nested attack: bridge verso libnfc/mfoc (funzionante)
-Invece di reimplementare l'attacco crittografico Crypto1 da zero, `pn532_bridge.py` traduce il
-protocollo **PN532-su-UART standard** (quello che si aspetta il driver `pn532_uart` di libnfc)
-nel nostro framing USB-HID, così possiamo usare direttamente `mfoc`/`mfcuk`/`nfc-list` (pacchetti
-Kali: `libnfc-bin`, `libnfc-dev`, `mfoc`).
+### DarkSide/nested attack: bridge to libnfc/mfoc (working)
+Instead of reimplementing the Crypto1 cryptographic attack from scratch, `pn532_bridge.py`
+translates the **standard PN532-over-UART** protocol (the one expected by libnfc's
+`pn532_uart` driver) into our USB-HID framing, so we can use `mfoc`/`mfcuk`/`nfc-list`
+directly (Kali packages: `libnfc-bin`, `libnfc-dev`, `mfoc`).
 
-**Come funziona:**
-- Una coppia di PTY virtuali creata con `socat` (`run_with_libnfc.sh` lo automatizza): un capo va
-  a `libnfc` (`LIBNFC_DEFAULT_DEVICE=pn532_uart:<path>`), l'altro lo legge `pn532_bridge.py`.
-- Il bridge fa il parsing dei frame PN532-su-UART standard (`00 00 ff LEN LCS TFI..PD DCS 00`),
-  inoltra il TFI+PD al device reale via il nostro `Reader._pn532()`, e ricostruisce un frame
-  PN532 genuino per la risposta — compresa la sintesi dell'ACK frame (`00 00 ff 00 ff 00`) che il
-  protocollo UART richiede e che il nostro device non manda mai.
-- **Importante**: il firmware del device aggiunge sempre un suffisso `90 00` non-standard a ogni
-  risposta PN532 (notato fin dall'inizio) — il bridge lo rimuove prima di passarla a libnfc.
-- **Comandi non supportati dal firmware del device, simulati in locale dal bridge** (non
-  servono per le operazioni reali sulla carta, solo per l'handshake/cleanup di libnfc):
-  `SAMConfiguration` (0x14) → risposta fissa `d5 15`; `InRelease` (0x52) → `d5 53 00`; `PowerDown`
-  (0x16) → `d5 17 00`; `Diagnose`/communication-test (0x00, NumTst=0) → echo dinamico di
-  NumTst+dati (formato esatto trovato leggendo `pn53x_check_communication()` nel sorgente di
-  libnfc, https://github.com/nfc-tools/libnfc, file `libnfc/chips/pn53x.c`).
-- Uso: `./run_with_libnfc.sh nfc-list` oppure `./run_with_libnfc.sh mfoc -O dump.mfd`.
+**How it works:**
+- A pair of virtual PTYs created with `socat` (`run_with_libnfc.sh` automates this): one end
+  goes to `libnfc` (`LIBNFC_DEFAULT_DEVICE=pn532_uart:<path>`), the other is read by
+  `pn532_bridge.py`.
+- The bridge parses standard PN532-over-UART frames (`00 00 ff LEN LCS TFI..PD DCS 00`),
+  forwards the TFI+PD to the real device via our `Reader._pn532()`, and rebuilds a genuine
+  PN532 frame for the response — including synthesizing the ACK frame (`00 00 ff 00 ff 00`)
+  that the UART protocol requires and that our device never sends on its own.
+- **Important**: the device's firmware always appends a non-standard `90 00` suffix to every
+  PN532 response (noticed from the start) — the bridge strips it before passing the response
+  to libnfc.
+- **Commands not supported by the device's firmware, simulated locally by the bridge** (not
+  needed for actual card operations, only for libnfc's handshake/cleanup):
+  `SAMConfiguration` (0x14) → fixed response `d5 15`; `InRelease` (0x52) → `d5 53 00`;
+  `PowerDown` (0x16) → `d5 17 00`; `Diagnose`/communication-test (0x00, NumTst=0) → dynamic
+  echo of NumTst+data (exact format found by reading `pn53x_check_communication()` in the
+  libnfc source, https://github.com/nfc-tools/libnfc, file `libnfc/chips/pn53x.c`).
+- Usage: `./run_with_libnfc.sh nfc-list` or `./run_with_libnfc.sh mfoc -O dump.mfd`.
 
-**Testato con successo** (2026-06-17): `nfc-list` rileva correttamente la carta (UID, ATQA, SAK).
-`mfoc` ha craccato/dumpato una carta intera (16/16 settori, formato `.mfd` standard a 1024 byte,
-compatibile con tutto l'ecosistema Mifare — Proxmark, MCT, ecc.) attraverso il bridge.
+**Successfully tested** (2026-06-17): `nfc-list` correctly detects the card (UID, ATQA, SAK).
+`mfoc` cracked/dumped an entire card (16/16 sectors, standard 1024-byte `.mfd` format,
+compatible with the whole Mifare ecosystem — Proxmark, MCT, etc.) through the bridge.
 
-**Limite onesto**: tutte le carte di test disponibili usano la chiave default `FFFFFFFFFFFF` su
-ogni settore, quindi `mfoc` le risolve nella fase di dictionary attack — **il vero algoritmo
-darkside/nested (per chiavi sconosciute) non è mai stato effettivamente esercitato**, solo
-l'infrastruttura di trasporto è validata. Per testarlo davvero serve una carta con almeno un
-settore a chiave non-default. `nfc-list` mostra anche errori ("Unexpected PN53x reply") durante
-la fase di probe ISO14443B che fa per conto suo — irrilevante per `mfoc` (lavora solo su
-ISO14443A) ma da tenere a mente se si usano altri tool libnfc più generici.
+**Honest limitation**: all available test cards use the default key `FFFFFFFFFFFF` on every
+sector, so `mfoc` resolves them during the dictionary-attack phase — **the real
+darkside/nested algorithm (for unknown keys) has never actually been exercised**, only the
+transport infrastructure is validated. Testing it for real would need a card with at least
+one non-default-key sector. `nfc-list` also shows errors ("Unexpected PN53x reply") during
+its own ISO14443B probe phase — irrelevant to `mfoc` (which only works on ISO14443A) but
+worth keeping in mind if other, more generic libnfc tools are used.
 
-## Modalità 125kHz "ID Card" — analisi parziale (non risolta)
+## 125kHz "ID Card" mode — partial analysis (unsolved)
 
-Il software ufficiale ha una sezione separata "ID Card" per tessere **125kHz** (EM4100/T5577?),
-diversa dalla sezione "IC Card" 13.56MHz reverse-engineerata sopra. Protocollo USB mai catturato
-fino a questo punto.
+The official software has a separate "ID Card" section for **125kHz** cards (EM4100/T5577?),
+distinct from the 13.56MHz "IC Card" section reverse-engineered above. USB protocol never
+captured until this point.
 
-Ottenuta una prima cattura USBPcap da Windows di questa modalità
-(`pcap.lettura.ebip.pcapng.125k.pcapng`, 286 pacchetti HID, ~74s), con i seguenti risultati:
+A first Windows USBPcap capture of this mode was obtained
+(`pcap.lettura.ebip.pcapng.125k.pcapng`, 286 HID packets, ~74s), with the following findings:
 
-- **Wrapper USB-HID identico al lato 13.56MHz**: formula di checksum, framing e contatore `seq`
-  verificati al 100% su tutti i 286 pacchetti di questa cattura — non è un protocollo separato a
-  livello di trasporto, solo il contenuto applicativo cambia.
-- Identificato un nuovo comando custom **`0x65`** (argomento fisso a 10 byte
-  `05 1e 48 e8 01 00 81 01 18 01`), inviato in loop stretto insieme al comando di init/config
-  `0x40` già noto (stessi argomenti di `init_handshake()`) — questo loop è ciò che gira mentre la
-  sezione "ID Card" del software ufficiale è in attesa/polling di un tag 125kHz.
-- **Non risolto**: questa cattura specifica non mostra mai il rilevamento effettivo di un tag — la
-  risposta a `0x65` (`05 31 00 53 56 11`) resta costante per tutta la durata della cattura, quindi
-  il formato della risposta "tag presente" è ancora sconosciuto.
-- Tentato il replay live dello stesso loop di poll `0x65`/`0x40` sull'hardware reale con un tag
-  125kHz fisicamente appoggiato sul lettore (due tentativi, tag centrato/vicino) — nessuna risposta
-  è mai differita dalla baseline idle. Quindi: o `0x65` non è il comando di trigger della lettura, o
-  il tipo di tag non è compatibile con questo lettore, o il posizionamento sull'antenna è più
-  delicato che sul 13.56MHz. Inconclusivo — **non è dimostrato che `0x65` sia il comando giusto**.
-- Per questo test è stato scritto uno script di probe live (`nfc_id_card.py`, sottocomando
-  `nfctool.py id-poll`), poi **rimosso su richiesta dell'utente** non avendo dato risultati — da
-  non ricreare speculativamente; se si riprende questo lavoro, decidere prima se ritentare l'approccio
-  di probe live oppure procedere direttamente a una nuova cattura Windows dedicata (più affidabile),
-  catturando l'intero flusso "ID Card" → Read con il tag sul lettore da prima della pressione del
-  bottone fino a una lettura confermata riuscita, idealmente con la GUI che mostra a schermo il dato
-  letto per poter verificare la cattura contro un valore noto.
+- **USB-HID wrapper identical to the 13.56MHz side**: checksum formula, framing, and `seq`
+  counter verified 100% against all 286 packets of this capture — not a separate protocol at
+  the transport level, only the application content differs.
+- Identified a new custom command **`0x65`** (fixed 10-byte argument
+  `05 1e 48 e8 01 00 81 01 18 01`), sent in a tight loop together with the already-known
+  init/config command `0x40` (same arguments as in `init_handshake()`) — this loop is what
+  runs while the official software's "ID Card" section is waiting/polling for a 125kHz tag.
+- **Unsolved**: this specific capture never shows an actual tag being detected — the response
+  to `0x65` (`05 31 00 53 56 11`) stays constant for the whole duration of the capture, so the
+  "tag present" response format is still unknown.
+- Tried live-replaying the same `0x65`/`0x40` poll loop against the real hardware with a real
+  125kHz tag physically placed on the reader (two attempts, tag centered/close) — no response
+  ever differed from the idle baseline. So either `0x65` isn't actually the read-trigger
+  command, or the tag type isn't compatible with this reader, or antenna positioning is more
+  finicky than on 13.56MHz. Inconclusive — **it is not proven that `0x65` is the right
+  command**.
+- A live-probe script (`nfc_id_card.py`, `nfctool.py id-poll`) was written and tested this
+  way, then **removed at the user's request** since it didn't yield results — don't recreate
+  it speculatively; if resuming this work, ask the user first whether to retry the live-probe
+  approach or go straight for a dedicated fresh Windows capture (the more reliable next step,
+  capturing the whole "ID Card" → Read flow with the tag on the reader from before the button
+  press to a confirmed-successful read, ideally with the GUI showing the tag's data on screen
+  so the capture can be cross-checked against a known-good value).

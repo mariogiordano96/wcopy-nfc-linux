@@ -1,19 +1,77 @@
-# wCopy NFC Reader su Linux
+# wCopy NFC Reader on Linux
 
-Strumenti per usare il lettore RFID/NFC USB **"wCopy Smart Reader"** (Winbond, USB ID
-`0416:b030` — lo stesso hardware è rivenduto da vari brand cinesi: NSCCN, nfccopy.com, ecc.)
-direttamente su Linux, senza il software Windows ufficiale (che non funziona sotto Wine).
+![Platform](https://img.shields.io/badge/platform-Linux-blue)
+![Python](https://img.shields.io/badge/python-3-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Status](https://img.shields.io/badge/status-reverse%20engineered-orange)
 
-Il protocollo USB-HID del device è stato decifrato analizzando una cattura USBPcap da Windows
-e disassemblando il software ufficiale (`nfcPro_wbw.exe`) con radare2. Dettagli completi,
-cronologia delle scoperte e limiti conosciuti sono in [`NOTES.md`](NOTES.md) — questo file è
-solo la guida pratica a installazione e uso.
+A cheap $10 USB NFC/RFID reader (the "wCopy Smart Reader", sold under various Chinese brands —
+NSCCN, nfccopy.com, etc.), whose official software is **Windows-only** and doesn't work under
+Wine, spoken to directly from Linux — protocol decoded from scratch by analyzing a USB capture
+and disassembling the original binary.
 
-## Installazione
+No kernel driver, no exotic dependency: just the Python 3 standard library and
+`/dev/hidraw1`.
 
-### 1. Permessi sul device
+```
+$ python3 nfctool.py read
+UID: 45:3E:39:51
+Sector 00: ████████████████████████████████████████ OK (default key)
+Sector 01: ████████████████████████████████████████ OK (default key)
+...
+```
 
-Crea la regola udev (richiede una volta, persiste tra i reboot):
+Prefer a GUI? `python3 nfc_gui.py` wraps every command above in a GTK3 front-end:
+
+![wCopy NFC Tool GUI, Read tab](nfc-gui.png)
+
+## Why this project exists
+
+These generic USB-HID readers are everywhere on AliExpress/Amazon, cost a few euros, and work
+great — but the software bundled with them is a closed Windows executable, often unsafe to run
+(asks you to disable your antivirus, bundled in opaque installers) and simply **unusable** on
+Linux or macOS. The chip underneath is almost always the same standard PN532 used by the
+Raspberry Pi, too — the problem isn't the hardware, it's just a proprietary USB-HID wrapper on
+top of an otherwise well-documented protocol.
+
+This repository solves that problem once and for all for VID:PID `0416:b030`: the protocol was
+decoded by reading a real USB capture and disassembling the original software, then verified
+byte-for-byte on physical hardware. The full step-by-step story — from the first `lsusb` to the
+checksum formula found with radare2 — is in
+[`REVERSE_ENGINEERING.md`](REVERSE_ENGINEERING.md). The dry technical reference (bytes, offsets,
+formulas, known limits) is in [`NOTES.md`](NOTES.md).
+
+## Compatibility with other cheap readers
+
+This repo has only been tested against VID:PID `0416:b030`. That said, the chip underneath is a
+generic PN532, and the official software (`nfcPro.exe` / "WBW NFC" / "Super RFID Copier") is
+reused, rebranded, by several different sellers (NSCCN, nfccopy.com, nfcreader.ourword.press,
+and others) on top of what looks like the same OEM reference design. So it's quite likely that
+other cheap NFC readers sold under a different brand name — possibly even with a different
+VID:PID — speak the exact same USB-HID wrapper protocol decoded here. This hasn't been verified
+on any other device: if you have one of these clones, please open an issue with the output of
+`lsusb -v` and whether `nfctool.py read` works for you, so support can be extended/documented.
+
+## What you can do
+
+- **Read** a Mifare Classic card (UID, all sectors, with a known key).
+- **Find the key** with a dictionary attack against the most common default keys (mfoc-style).
+- **Crack unknown keys** with the DarkSide/nested attack, via a bridge to `libnfc`/`mfoc` (reusing
+  its mature Crypto1 implementation instead of reinventing it).
+- **Full backup and restore** of a card to/from JSON.
+- **Rewrite the UID** on magic/CUID cards.
+- **Format** a card (zero out data, restore factory trailers).
+- All of the above also available from a **GTK3 GUI** ([`nfc_gui.py`](nfc_gui.py)), in addition
+  to the CLI.
+
+Not implemented/unresolved (see `NOTES.md` for details): **Lock UFUID** (a chip-specific
+backdoor command, never captured) and **125kHz** cards (different protocol, partial analysis).
+
+## Installation
+
+### 1. Device permissions
+
+Create the udev rule (one-time, persists across reboots):
 
 ```
 sudo tee /etc/udev/rules.d/99-rfid-reader.rules <<'EOF'
@@ -23,119 +81,164 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger
 ```
 
-Assicurati che il tuo utente sia nel gruppo `plugdev` (`groups` per controllare, `sudo usermod -aG plugdev $USER` altrimenti — poi serve un logout/login).
+Make sure your user is in the `plugdev` group (`groups` to check, `sudo usermod -aG plugdev $USER`
+otherwise — then log out/in).
 
-Ricollega il lettore dopo aver installato la regola. Verifica con:
+Reconnect the reader after installing the rule. Verify with:
 
 ```
 lsusb -d 0416:b030
-ls -l /dev/hidraw1   # deve appartenere al gruppo plugdev
+ls -l /dev/hidraw1   # must belong to the plugdev group
 ```
 
-> Il device compare come composito: un'interfaccia HID (quella che usiamo, `/dev/hidraw*`) e
-> una Mass Storage (la "pendrive" con l'installer Windows — non serve, puoi ignorarla).
+> The device shows up as composite: an HID interface (the one we use, `/dev/hidraw*`) and a
+> Mass Storage interface (the "USB stick" with the Windows installer — not needed, you can
+> ignore it).
 
 ### 2. Python
 
-Tutti gli script principali (`nfc_*.py`, `pn532_bridge.py`) usano solo la **libreria standard**
-di Python 3 — nessuna dipendenza da installare via pip.
+All the main scripts (`nfc_*.py`, `pn532_bridge.py`) only use the Python 3 **standard library**
+— no pip dependencies. The GUI ([`nfc_gui.py`](nfc_gui.py)) uses GTK3
+(`python3-gi`/`gir1.2-gtk-3.0`, typically already present on a desktop distro).
 
-### 3. (Opzionale) libnfc + mfoc, per l'attacco DarkSide/nested
+### 3. (Optional) libnfc + mfoc, for the DarkSide/nested attack
 
-Serve solo se vuoi usare `run_with_libnfc.sh` (attacco a chiavi sconosciute via `mfoc`/`mfcuk`,
-o semplicemente `nfc-list` come alternativa a `nfc_read.py`):
+Only needed if you want to use `run_with_libnfc.sh` (unknown-key attack via `mfoc`/`mfcuk`, or
+simply `nfc-list` as an alternative to `nfc_read.py`):
 
 ```
 sudo apt-get install -y libnfc-bin libnfc-dev mfoc socat
 ```
 
-(`mfcuk` è disponibile allo stesso modo se vuoi anche quello, non installato di default qui.)
+(`mfcuk` is available the same way if you want it too, not installed by default here.)
 
-## Uso
+## Usage
 
-**Punto di ingresso unico: `nfctool.py`.** Tutte le operazioni passano da qui, con un
-sottocomando per ciascuna. Aiuto generale: `python3 nfctool.py --help`; aiuto di un
-sottocomando: `python3 nfctool.py <comando> --help`. Default device `/dev/hidraw1`
-(override con `--dev` su ogni sottocomando).
-
-### Leggere una carta
+**Single entry point: `nfctool.py`.** Every operation goes through here, with one subcommand
+each. Default device `/dev/hidraw1` (override with `--dev` on every subcommand). Alternatively,
+`python3 nfc_gui.py` opens the GUI.
 
 ```
-python3 nfctool.py read                       # tutti i 16 settori, chiave default FFFFFFFFFFFF
-python3 nfctool.py read --sectors 0-3         # solo i primi 4 settori
+$ python3 nfctool.py --help
+usage: nfctool.py [-h]
+                  {read,keycheck,write-uid,write-dump,format,mfoc,gui} ...
+
+Single entry point for the wCopy NFC reader: read, write, format Mifare Classic cards, and run libnfc/mfoc for unknown-key attacks.
+
+positional arguments:
+  {read,keycheck,write-uid,write-dump,format,mfoc,gui}
+    read                read a card and print/save every block
+    keycheck            try known default keys on every sector
+    write-uid           change the UID in block 0 (magic cards only)
+    write-dump          restore a saved JSON dump onto a card
+    format              reset data blocks and trailers to factory defaults
+    mfoc                run mfoc/nfc-list/mfcuk through the libnfc bridge
+    gui                 launch the GTK3 graphical interface
+
+options:
+  -h, --help            show this help message and exit
+```
+
+Help for a specific subcommand: `python3 nfctool.py <command> --help`.
+
+### Reading a card
+
+```
+python3 nfctool.py read                       # all 16 sectors, default key FFFFFFFFFFFF
+python3 nfctool.py read --sectors 0-3         # only the first 4 sectors
 python3 nfctool.py read --key A0A1A2A3A4A5 --key-type B
-python3 nfctool.py read --save carta.json     # salva anche un dump JSON (UID+chiave+blocchi)
+python3 nfctool.py read --save card.json      # also save a JSON dump (UID+key+blocks)
 ```
 
-### Non conosci la chiave? Provare le chiavi default note
+### Don't know the key? Try the known default keys
 
 ```
 python3 nfctool.py keycheck
 ```
 
-Prova un dizionario di chiavi Mifare Classic pubblicamente note (stile `mfoc`) su ogni settore
-e mostra quali funzionano, poi legge i settori autenticati con successo.
+Tries a dictionary of publicly known Mifare Classic keys (mfoc-style) against every sector and
+shows which ones work, then reads the successfully authenticated sectors.
 
-### Backup / restore completo di una carta
+### Full backup / restore of a card
 
 ```
-python3 nfctool.py read --save carta.json
-python3 nfctool.py write-dump carta.json                    # scrive solo i blocchi dati (sicuro)
-python3 nfctool.py write-dump carta.json --include-trailers # anche i trailer (rischioso se sbagli)
+python3 nfctool.py read --save card.json
+python3 nfctool.py write-dump card.json                    # writes data blocks only (safe)
+python3 nfctool.py write-dump card.json --include-trailers # also trailers (risky if you get it wrong)
 ```
 
-### Cambiare l'UID (solo carte "magic"/CUID)
+### Changing the UID (magic/CUID cards only)
 
 ```
 python3 nfctool.py write-uid --uid AABBCCDD
 ```
 
-Funziona solo su carte clone con UID riscrivibile (non sulle Mifare Classic NXP originali,
-dove block 0 è bloccato in fabbrica — in quel caso il comando fallisce in modo pulito).
+Only works on clone cards with a rewritable UID (not on genuine NXP Mifare Classic cards,
+where block 0 is locked at the factory — in that case the command fails cleanly).
 
-### Formattare una carta (azzerare dati, ripristinare trailer standard)
+### Formatting a card (zero data, restore standard trailers)
 
 ```
 python3 nfctool.py format
 ```
 
-Non tocca mai block 0 (l'UID).
+Never touches block 0 (the UID).
 
-### Attacco a chiavi sconosciute (DarkSide / nested) via mfoc
+### Unknown-key attack (DarkSide / nested) via mfoc
 
 ```
-python3 nfctool.py mfoc -- nfc-list           # verifica che il bridge funzioni
-python3 nfctool.py mfoc -- mfoc -O dump.mfd   # attacco completo, dump in formato .mfd standard
+python3 nfctool.py mfoc -- nfc-list           # verify the bridge works
+python3 nfctool.py mfoc -- mfoc -O dump.mfd   # full attack, dump in standard .mfd format
 ```
 
-Il sottocomando `mfoc` avvia automaticamente il bridge (`pn532_bridge.py` via
-`run_with_libnfc.sh`) che traduce il protocollo PN532-su-UART di libnfc nel nostro framing
-USB-HID, poi esegue il comando libnfc indicato dopo `--` (qualsiasi tool: `mfoc`, `mfcuk`,
-`nfc-list`...). Il dump `.mfd` prodotto da `mfoc` è compatibile con tutto l'ecosistema Mifare
-(Proxmark, MIFARE Classic Tool, ecc.).
+The `mfoc` subcommand automatically starts the bridge (`pn532_bridge.py` via
+`run_with_libnfc.sh`) that translates libnfc's PN532-over-UART protocol into our USB-HID
+framing, then runs the libnfc command given after `--` (any tool: `mfoc`, `mfcuk`,
+`nfc-list`...). The `.mfd` dump produced by `mfoc` is compatible with the whole Mifare
+ecosystem (Proxmark, MIFARE Classic Tool, etc.).
 
-**Limite conosciuto**: l'algoritmo darkside/nested vero e proprio non è mai stato esercitato nei
-test (tutte le carte disponibili usavano la chiave default, risolta nella fase di dizionario di
-`mfoc` prima che serva il vero attacco crittografico). L'infrastruttura però è verificata e
-funzionante end-to-end.
+**Known limitation**: the real darkside/nested algorithm has never actually been exercised in
+testing (all available cards used the default key, resolved by `mfoc`'s dictionary phase before
+the real cryptographic attack is needed). The infrastructure, however, is verified and working
+end-to-end.
 
-### Non implementato
+### Not implemented
 
-- **Lock UFUID**: comando "backdoor" specifico del chip della carta magic, non standard
-  PN532/Mifare, non presente in nessuna cattura disponibile. Vedi `NOTES.md` per i dettagli.
-- **Carte 125kHz** (sezione "ID Card" del software originale): protocollo USB mai catturato.
+- **Lock UFUID**: a chip-specific "backdoor" command for magic cards, not a standard
+  PN532/Mifare command, not present in any available capture. See `NOTES.md` for details.
+- **125kHz cards** (the "ID Card" section of the original software): USB protocol only
+  partially captured, analysis inconclusive. See `NOTES.md`.
 
-## Script sottostanti e script storici
+## How it was done
 
-`nfctool.py` è solo un guscio sottile: ogni sottocomando richiama la stessa logica esposta dai
-moduli `nfc_read.py`, `nfc_keycheck.py`, `nfc_write_uid.py`, `nfc_write_dump.py`, `nfc_format.py`
-(ciascuno è anche eseguibile direttamente come script standalone con la stessa CLI, se preferito).
-`pn532_bridge.py` e `run_with_libnfc.sh` restano script separati, richiamati dal sottocomando
-`mfoc`.
+The protocol was decoded by analyzing a USBPcap capture from Windows and disassembling the
+official software (`nfcPro_wbw.exe`) with radare2 — not to crack a third party's system, but to
+make a device you own work on an operating system other than the one intended by the
+manufacturer. The full step-by-step story is in
+[`REVERSE_ENGINEERING.md`](REVERSE_ENGINEERING.md). Technical details, byte layout, and known
+limits are in [`NOTES.md`](NOTES.md).
 
-`probe2.py`, `probe3.py`, `replay.py`, `nfc_tool.py`, `nfc_tool2.py` sono invece gli script usati
-durante la fase di reverse engineering iniziale (replay byte-per-byte della cattura originale,
-test del checksum, ecc.). Dipendono da file temporanei (`/tmp/hid_dump_full.tsv`) generati al
-momento dall'analisi della cattura e non sono pensati per l'uso normale — restano nel repo come
-documentazione storica di come si è arrivati al protocollo decifrato. Per l'uso quotidiano usa
-`nfctool.py`.
+## Underlying scripts and historical scripts
+
+`nfctool.py` is just a thin shell: every subcommand calls the same logic exposed by the
+`nfc_read.py`, `nfc_keycheck.py`, `nfc_write_uid.py`, `nfc_write_dump.py`, `nfc_format.py`
+modules (each is also directly runnable as a standalone script with the same CLI, if preferred).
+`pn532_bridge.py` and `run_with_libnfc.sh` remain separate scripts, invoked by the `mfoc`
+subcommand. `nfc_gui.py` is the GTK3 GUI, a front-end to everything above.
+
+`probe2.py`, `probe3.py`, `replay.py`, `nfc_tool.py`, `nfc_tool2.py` are instead the scripts used
+during the initial reverse-engineering phase (byte-for-byte replay of the original capture,
+checksum testing, etc.). They depend on temporary files (`/tmp/hid_dump_full.tsv`) generated on
+the fly from analyzing the capture and aren't meant for regular use — they remain in the repo as
+historical documentation of how the decoded protocol was reached (see
+`REVERSE_ENGINEERING.md`). For everyday use, use `nfctool.py`.
+
+## Warnings
+
+Only use these tools on cards you own or are explicitly authorized to operate on. Writing,
+formatting, and changing the UID are potentially destructive operations — always make a backup
+(`nfctool.py read --save`) before writing to a card you care about.
+
+## License
+
+[MIT](LICENSE).
