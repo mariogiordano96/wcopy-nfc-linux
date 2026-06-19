@@ -4,6 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Status](https://img.shields.io/badge/status-reverse%20engineered-orange)
+[![GitHub stars](https://img.shields.io/github/stars/mariogiordano96/wcopy-nfc-linux?style=social)](https://github.com/mariogiordano96/wcopy-nfc-linux/stargazers)
 
 A cheap $10 USB NFC/RFID reader (the "wCopy Smart Reader", sold under various Chinese brands —
 NSCCN, nfccopy.com, etc.), whose official software is **Windows-only** and doesn't work under
