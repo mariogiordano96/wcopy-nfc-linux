@@ -62,11 +62,14 @@ on any other device: if you have one of these clones, please open an issue with 
 - **Full backup and restore** of a card to/from JSON.
 - **Rewrite the UID** on magic/CUID cards.
 - **Format** a card (zero out data, restore factory trailers).
+- **Read a 125 kHz EM4100/T5577 ID card** (`read-id`) on readers that answer the
+  `0x65` LF poll command (verified live on `wCopy NSR106-HIDIC V805N`).
 - All of the above also available from a **GTK3 GUI** ([`nfc_gui.py`](nfc_gui.py)), in addition
   to the CLI.
 
 Not implemented/unresolved (see `NOTES.md` for details): **Lock UFUID** (a chip-specific
-backdoor command, never captured) and **125kHz** cards (different protocol, partial analysis).
+backdoor command, never captured) and **125 kHz writing / other LF card types** (ID reading
+works, see `read-id`).
 
 ## Installation
 
@@ -122,13 +125,14 @@ each. Default device `/dev/hidraw1` (override with `--dev` on every subcommand).
 ```
 $ python3 nfctool.py --help
 usage: nfctool.py [-h]
-                  {read,keycheck,write-uid,write-dump,format,mfoc,gui} ...
+                  {read,keycheck,read-id,write-uid,write-dump,format,mfoc,gui} ...
 
 Single entry point for the wCopy NFC reader: read, write, format Mifare Classic cards, and run libnfc/mfoc for unknown-key attacks.
 
 positional arguments:
-  {read,keycheck,write-uid,write-dump,format,mfoc,gui}
+  {read,keycheck,read-id,write-uid,write-dump,format,mfoc,gui}
     read                read a card and print/save every block
+    read-id             read a 125 kHz EM4100/T5577 ID card
     keycheck            try known default keys on every sector
     write-uid           change the UID in block 0 (magic cards only)
     write-dump          restore a saved JSON dump onto a card
@@ -150,6 +154,14 @@ python3 nfctool.py read --sectors 0-3         # only the first 4 sectors
 python3 nfctool.py read --key A0A1A2A3A4A5 --key-type B
 python3 nfctool.py read --save card.json      # also save a JSON dump (UID+key+blocks)
 ```
+
+### Reading a 125 kHz ID card (EM4100 / T5577)
+
+```
+python3 nfctool.py read-id
+```
+
+Prints the 5-byte card ID (hex and decimal). Read-only.
 
 ### Don't know the key? Try the known default keys
 
@@ -207,8 +219,10 @@ end-to-end.
 
 - **Lock UFUID**: a chip-specific "backdoor" command for magic cards, not a standard
   PN532/Mifare command, not present in any available capture. See `NOTES.md` for details.
-- **125kHz cards** (the "ID Card" section of the original software): USB protocol only
-  partially captured, analysis inconclusive. See `NOTES.md`.
+- **125kHz cards**: **ID reading is implemented** (`nfctool.py read-id`, verified live on
+  `wCopy NSR106-HIDIC V805N`): the `0x65` poll `FF 00 65 05 1E 48 E8 01 00 81 01 18 01`
+  returns `00` with no card and `05 <5-byte ID>` with an EM4100/T5577 card present.
+  **Writing** to LF cards is not implemented, and other LF types/readers are untested.
 
 ## How it was done
 

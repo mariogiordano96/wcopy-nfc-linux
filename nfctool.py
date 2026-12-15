@@ -15,6 +15,7 @@ from nfc_keycheck import do_keycheck
 from nfc_write_uid import do_write_uid
 from nfc_write_dump import do_write_dump
 from nfc_format import do_format, DEFAULT_GPB
+from nfc_lf import read_lf_id
 
 DEFAULT_DEV = "/dev/hidraw1"
 
@@ -95,6 +96,23 @@ def cmd_mfoc(args):
     sys.exit(rc)
 
 
+def cmd_read_id(args):
+    r = Reader(args.dev)
+    try:
+        print("Syncing with device...")
+        if not r.sync():
+            sys.exit("FAILED: could not sync with device (is it freshly plugged in?)")
+        print("Polling 125 kHz field...")
+        card_id = read_lf_id(r)
+        if card_id is None:
+            print("No 125 kHz card detected.")
+            return
+        print(f"125 kHz ID: {card_id.hex().upper()}")
+        print(f"Decimal:    {int.from_bytes(card_id, 'big'):010d}")
+    finally:
+        r.close()
+
+
 def cmd_gui(args):
     try:
         import nfc_gui
@@ -133,6 +151,12 @@ def build_parser():
     p.add_argument("--sectors", default="0-15", help="e.g. '0-15' (default, all), '0-3', or '0,2,5'")
     p.add_argument("--save", metavar="FILE.json", help="also save UID/key/blocks to this JSON file")
     p.set_defaults(func=cmd_read)
+
+    p = sub.add_parser("read-id", help="read a 125 kHz EM4100/T5577 ID card",
+                        description="Poll the 125 kHz field and print the 5-byte ID of an "
+                                    "EM4100/T5577 card (read-only).")
+    p.add_argument("--dev", default=DEFAULT_DEV, help="HID device path (default %(default)s)")
+    p.set_defaults(func=cmd_read_id)
 
     p = sub.add_parser("keycheck", help="try known default keys on every sector",
                         description="Try a dictionary of well-known public Mifare Classic default "
